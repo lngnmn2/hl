@@ -5,6 +5,47 @@
 use std::ops::Deref;
 use std::rc::Rc;
 
+/// A validated 12 or 24-word BIP-39 mnemonic phrase.
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub struct MnemonicString(Rc<str>);
+
+impl MnemonicString {
+    /// Safe construction of a mnemonic value type.
+    #[inline]
+    pub fn new(phrase: Rc<str>) -> Self {
+        MnemonicString(phrase)
+    }
+}
+
+impl Deref for MnemonicString {
+    type Target = str;
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        let MnemonicString(inner) = self;
+        inner.deref()
+    }
+}
+
+/// A 64-byte BIP-32 seed array wrapper.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub struct Seed64([u8; 64]);
+
+impl Seed64 {
+    /// Safe construction of a 512-bit master cryptographic seed.
+    #[inline]
+    pub const fn new(bytes: [u8; 64]) -> Self {
+        Seed64(bytes)
+    }
+}
+
+impl Deref for Seed64 {
+    type Target = [u8; 64];
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        let Seed64(inner) = self;
+        inner
+    }
+}
 /// A validated cryptographic private key wrapper holding an immutable inner array pointer.
 #[derive(Debug, Clone, Copy, Eq)]
 pub struct DerivedKey([u8; 32]);
@@ -94,9 +135,15 @@ impl PartialEq for HexSignature {
 /// Strongly-typed failure modes for pure algebraic execution.
 #[derive(Debug, thiserror::Error, Clone, Copy, PartialEq, Eq)]
 pub enum WalletError {
-    /// Cryptographic calculation failed.
+    /// Cryptographic calculation or primitive signature failed.
     #[error("Internal mathematical primitive failure")]
     CryptoFailure,
+    /// Provided string sequence is not contained within the static BIP-39 lexicon.
+    #[error("Invalid BIP-39 mnemonic word sequence")]
+    InvalidMnemonic,
+    /// Subprocess invocation of the gpg2 context returned non-zero exit status.
+    #[error("GPG2 subsystem pipeline error")]
+    GpgPipelineFailure,
     /// Invalid state machine transition.
     #[error("State transition invalid for current lifecycle")]
     InvalidStateTransition,
@@ -104,7 +151,6 @@ pub enum WalletError {
     #[error("Command unmatched for current state identity")]
     UnhandledCommandForState,
 }
-
 // =========================================================================
 // GLASS BOX TESTS (Types Layer Structural Laws)
 // =========================================================================
