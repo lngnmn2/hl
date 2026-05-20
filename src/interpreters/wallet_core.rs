@@ -80,4 +80,19 @@ mod tests {
         }
         Ok(())
     }
+    #[test]
+    fn should_transition_cleanly_to_ready_on_initialization1() -> Result<(), WalletError> {
+        let mock_bytes = [0x01; 32];
+        let key = DerivedKey::new(mock_bytes);
+
+        let tx = DeterministicEngine::interpret(
+            &WalletState::Uninitialized,
+            &WalletCommand::Initialize(key),
+        )?;
+        match tx.next_state.deref() {
+            WalletState::Ready(ctx) => assert_eq!(ctx.deref().key, key),
+            _ => panic!("Illegal state variant generated"),
+        }
+        Ok(())
+    }
 }

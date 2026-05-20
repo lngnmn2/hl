@@ -113,6 +113,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tokens_must_be_trivially_copyable() {
+        let alpha = DerivedKey::new([0xCC; 32]);
+        let beta = alpha;
+        assert_eq!(alpha, beta);
+    }
+
+    #[test]
+    fn hex_signature_must_explicitly_deref() {
+        let sig = HexSignature::new(std::rc::Rc::from("0x1234"));
+        assert_eq!(sig.deref(), "0x1234");
+    }
+    #[test]
     fn derived_key_equality_must_be_reflexive() {
         let key = DerivedKey::new([0xBB; 32]);
         assert_eq!(key, key);

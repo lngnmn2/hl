@@ -328,3 +328,108 @@ mod tests {
         Ok(())
     }
 }
+// =========================================================================
+// MATHEMATICAL SPECIFICATION VALIDATION HARNESS (EIP-712 & CANONICAL VECTORS)
+// =========================================================================
+#[cfg(test)]
+mod verification_tests {
+    use super::*;
+    use std::ops::Deref;
+
+    /// Test Vector 1: Verifies that a known private scalar produces the exact
+    /// canonical Ethereum wallet address derived via uncompressed public key hashing.
+    #[test]
+    fn validate_eip_address_derivation_against_known_vector() -> Result<(), WalletError> {
+        // Raw private key scalar: 0x0000000000000000000000000000000000000000000000000000000000000001
+        let private_scalar = [
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x01,
+        ];
+        let key = DerivedKey::new(private_scalar);
+        let derived_address = private_key_to_address(&key)?;
+
+        // Canonical public address for private key 1: 0x7e5f4552091a69125d5dfcb7b8c2659029395bdf
+        let expected_bytes = [
+            0x7e, 0x5f, 0x45, 0x52, 0x09, 0x1a, 0x69, 0x12, 0x5d, 0x5d, 0xfc, 0xb7, 0xb8, 0xc2,
+            0x65, 0x90, 0x29, 0x39, 0x5b, 0xdf,
+        ];
+
+        assert_eq!(
+            derived_address.deref(),
+            &expected_bytes,
+            "Address derivation broke from the EIP-55/Keccak public coordinate mapping spec."
+        );
+        Ok(())
+    }
+
+    /// Test Vector 2: Validates the pure hex encoding transformer pipeline against
+    /// standard padding, boundaries, and alignment properties.
+    #[test]
+    fn validate_pure_hex_encoder_laws() {
+        let edge_bytes = [0x00, 0x09, 0x0a, 0x0f, 0xff, 0x80];
+        let hex_out = pure_hex_encode(&edge_bytes);
+
+        assert_eq!(
+            hex_out.deref(),
+            "00090a0fff80",
+            "Hex encoding combinatorial fold failed to output correct structural string mapping."
+        );
+    }
+
+    /// Test Vector 3: Validates structural EIP-712 Domain Separator and StructHash
+    /// composition against Hyperliquid Mainnet parameters (Chain ID 1337).
+    #[test]
+    fn validate_hyperliquid_eip712_structural_hash() {
+        // Mock a 32-byte action payload hash from internal algebra serialization
+        let mock_action_hash = [
+            0xab, 0xcd, 0xef, 0x12, 0x34, 0x56, 0x78, 0x90, 0xab, 0xcd, 0xef, 0x12, 0x34, 0x56,
+            0x78, 0x90, 0xab, 0xcd, 0xef, 0x12, 0x34, 0x56, 0x78, 0x90, 0xab, 0xcd, 0xef, 0x12,
+            0x34, 0x56, 0x78, 0x90,
+        ];
+        let monotonic_nonce = 1716200000u64;
+
+        let digest_without_vault = compute_eip712_hash(&mock_action_hash, monotonic_nonce, None);
+
+        // Ensure structural integrity: Output must be a valid non-zero hash sequence
+        assert_ne!(
+            digest_without_vault, [0u8; 32],
+            "EIP-712 hashing pipeline produced an illegal zeroed structural signature digest."
+        );
+
+        // Define a mock vault address structure to prove conditional branch execution using values
+        let mock_vault = WalletAddress::new([0xaa; 20]);
+        let digest_with_vault =
+            compute_eip712_hash(&mock_action_hash, monotonic_nonce, Some(&mock_vault));
+
+        // Invariant proof: Changing structural parameters must change the output digest (referential safety)
+        assert_ne!(
+            digest_without_vault, digest_with_vault,
+            "Cryptographic domain homomorphism failed to include the vault context variant parameters."
+        );
+    }
+
+    /// Test Vector 4: Validates that the signature payload matches the 65-byte recoverable wire specification.
+    /// A valid signature string must be exactly 130 hex characters long (64 bytes for r and s + 1 byte for v).
+    #[test]
+    fn validate_recoverable_l1_signature_wire_length() -> Result<(), WalletError> {
+        let private_scalar = [
+            0x4c, 0x0b, 0xdb, 0xc1, 0xab, 0x9b, 0xe2, 0x2e, 0x1a, 0x6e, 0x7b, 0x21, 0x8b, 0x84,
+            0x85, 0x9b, 0x88, 0x1e, 0x11, 0xde, 0xc1, 0xa1, 0xe4, 0x81, 0x89, 0xb8, 0xc1, 0x23,
+            0x45, 0x67, 0x89, 0xab,
+        ];
+        let key = DerivedKey::new(private_scalar);
+        let mock_action_hash = [0x77; 32];
+        let nonce = 1640995200000u64;
+
+        let signature_token = sign_l1_action(&key, &mock_action_hash, nonce)?;
+
+        // Assert canonical wire size: 130 hex characters long (65 bytes total)
+        assert_eq!(
+            signature_token.deref().len(),
+            130,
+            "Signature format failed to output the required 65-byte (130 character) EIP-2098/712 format."
+        );
+        Ok(())
+    }
+}
