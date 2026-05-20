@@ -1,0 +1,33 @@
+[package]
+name = "flash35"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+# The only allowed external logic
+thiserror = "2.0"
+
+# Community-audited cryptographic primitives
+k256 = { version = "0.13", features = ["ecdsa", "sha256"] }
+sha3 = "0.12"
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "deny"
+missing_debug_implementations = "deny"
+missing_copy_implementations = "deny"
+warnings = "deny"
+
+[lints.clippy]
+all = "deny"
+pedantic = "deny"
+nursery = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+todo = "deny"
+unimplemented = "deny"
+indexing_slicing = "deny"
+shadow_same = "deny"
+mut_mut = "deny"
