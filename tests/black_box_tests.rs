@@ -4,7 +4,6 @@
 use flash35::domain::state::{WalletCommand, WalletEffect, WalletState};
 use flash35::domain::types::{DerivedKey, WalletError};
 use flash35::interpreters::wallet_core::DeterministicEngine;
-use std::ops::Deref;
 
 #[test]
 fn verification_of_complete_hyperliquid_pipeline_laws() -> Result<(), WalletError> {
@@ -23,7 +22,7 @@ fn verification_of_complete_hyperliquid_pipeline_laws() -> Result<(), WalletErro
         _ => Err(WalletError::InvalidStateTransition),
     }?;
 
-    assert_eq!(onboarding_address.deref().len(), 20);
+    assert_eq!(onboarding_address.len(), 20);
 
     // Phase 2: Action Signature Generation and Invariant Verification
     let mock_action_payload_hash = [0x55; 32];
@@ -33,7 +32,7 @@ fn verification_of_complete_hyperliquid_pipeline_laws() -> Result<(), WalletErro
         nonce: monotonic_sequence_nonce,
     };
 
-    let tx_1 = DeterministicEngine::interpret(tx_0.next_state.deref(), &cmd_1)?;
+    let tx_1 = DeterministicEngine::interpret(&tx_0.next_state, &cmd_1)?;
 
     // Assert total state persistence via pointer comparisons
     assert_eq!(tx_0.next_state, tx_1.next_state);
@@ -44,12 +43,12 @@ fn verification_of_complete_hyperliquid_pipeline_laws() -> Result<(), WalletErro
     }?;
 
     // Verifying standard 65-byte recoverable string wire size (130 hex characters)
-    assert_eq!(generated_sig.deref().len(), 130);
+    assert_eq!(generated_sig.len(), 130);
 
     // Phase 3: Orderly State Termination
     let tx_exit =
-        DeterministicEngine::interpret(tx_1.next_state.deref(), &WalletCommand::Evacuate)?;
-    assert_eq!(tx_exit.next_state.deref(), &WalletState::Closed);
+        DeterministicEngine::interpret(&tx_1.next_state, &WalletCommand::Evacuate)?;
+    assert_eq!(&*tx_exit.next_state, &WalletState::Closed);
 
     Ok(())
 }

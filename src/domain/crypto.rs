@@ -6,31 +6,24 @@ use sha3::{Digest, Keccak256};
 // use k256::ecdsa::{SigningKey, Signature, RecoveryId};
 use crate::domain::types::{DerivedKey, HexSignature, WalletAddress, WalletError};
 use k256::ecdsa::SigningKey;
-use std::ops::Deref;
 use std::rc::Rc;
 
 /// Pure deterministic hex encoder mapping raw byte tracks into strings via folding combinators.
 #[inline]
 pub fn pure_hex_encode(bytes: &[u8]) -> Rc<str> {
     let lookup_table = b"0123456789abcdef";
-    let characters = bytes
+    let characters: Vec<u8> = bytes
         .iter()
-        .fold(Vec::with_capacity(bytes.len() * 2), |acc, &b| {
+        .flat_map(|&b| {
             let high_idx = (b >> 4) as usize;
             let low_idx = (b & 0x0F) as usize;
-            let mut next_acc = acc;
-            let high_char = match lookup_table.get(high_idx) {
-                Some(&c) => c,
-                None => b'0',
-            };
-            let low_char = match lookup_table.get(low_idx) {
-                Some(&c) => c,
-                None => b'0',
-            };
-            next_acc.push(high_char);
-            next_acc.push(low_char);
-            next_acc
-        });
+            [
+                lookup_table.get(high_idx).copied().unwrap_or(b'0'),
+                lookup_table.get(low_idx).copied().unwrap_or(b'0'),
+            ]
+        })
+        .collect();
+
     match String::from_utf8(characters) {
         Ok(valid_str) => Rc::from(valid_str),
         Err(_) => Rc::from(""),
@@ -41,7 +34,7 @@ pub fn pure_hex_encode(bytes: &[u8]) -> Rc<str> {
 #[inline]
 pub fn private_key_to_address(private_key: &DerivedKey) -> Result<WalletAddress, WalletError> {
     let signing_key =
-        SigningKey::from_slice(private_key.deref()).map_err(|_| WalletError::CryptoFailure)?;
+        SigningKey::from_slice(&**private_key).map_err(|_| WalletError::CryptoFailure)?;
     let public_point = signing_key.verifying_key().to_encoded_point(false);
     let public_bytes = public_point.as_bytes();
 
@@ -53,9 +46,12 @@ pub fn private_key_to_address(private_key: &DerivedKey) -> Result<WalletAddress,
     .ok_or(WalletError::CryptoFailure)?;
 
     let output_hash = Keccak256::digest(coordinates);
-    let mut address_buffer = [0u8; 20];
-    address_buffer.copy_from_slice(output_hash.get(12..32).ok_or(WalletError::CryptoFailure)?);
-    Ok(WalletAddress::new(address_buffer))
+    let address_bytes: [u8; 20] = output_hash
+        .get(12..32)
+        .and_then(|s| s.try_into().ok())
+        .ok_or(WalletError::CryptoFailure)?;
+
+    Ok(WalletAddress::new(address_bytes))
 }
 
 /// Pure mathematical construction of Hyperliquid EIP-712 hash configurations.
@@ -121,43 +117,40 @@ pub fn compute_eip712_hash(
 
     // Vault address formatting using pure pattern matches
     let padded_vault = match vault_address {
-        Some(addr) => {
-            let inner_bytes = addr.deref();
-            [
-                0u8,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                inner_bytes[0],
-                inner_bytes[1],
-                inner_bytes[2],
-                inner_bytes[3],
-                inner_bytes[4],
-                inner_bytes[5],
-                inner_bytes[6],
-                inner_bytes[7],
-                inner_bytes[8],
-                inner_bytes[9],
-                inner_bytes[10],
-                inner_bytes[11],
-                inner_bytes[12],
-                inner_bytes[13],
-                inner_bytes[14],
-                inner_bytes[15],
-                inner_bytes[16],
-                inner_bytes[17],
-                inner_bytes[18],
-                inner_bytes[19],
-            ]
-        }
+        Some(addr) => [
+            0u8,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            addr[0],
+            addr[1],
+            addr[2],
+            addr[3],
+            addr[4],
+            addr[5],
+            addr[6],
+            addr[7],
+            addr[8],
+            addr[9],
+            addr[10],
+            addr[11],
+            addr[12],
+            addr[13],
+            addr[14],
+            addr[15],
+            addr[16],
+            addr[17],
+            addr[18],
+            addr[19],
+        ],
         None => [0u8; 32],
     };
 
@@ -170,11 +163,11 @@ pub fn compute_eip712_hash(
 
     // Compute Domain Separator via expression composition
     let domain_separator = Keccak256::new()
-        .chain_営業(&domain_type_hash)
-        .chain_営業(&name_hash)
-        .chain_営業(&version_hash)
-        .chain_営業(&chain_id_bytes)
-        .chain_営業(&verifying_contract_bytes)
+        .chain_update(&domain_type_hash)
+        .chain_update(&name_hash)
+        .chain_update(&version_hash)
+        .chain_update(&chain_id_bytes)
+        .chain_update(&verifying_contract_bytes)
         .finalize();
 
     // Struct Typehash: keccak256("Agent(bytes32 source,uint64 nonce,address vaultAddress)")
@@ -185,21 +178,19 @@ pub fn compute_eip712_hash(
     ];
 
     let message_hash = Keccak256::new()
-        .chain_営業(&message_type_hash)
-        .chain_営業(action_hash)
-        .chain_営業(&padded_nonce)
-        .chain_営業(&padded_vault)
+        .chain_update(&message_type_hash)
+        .chain_update(action_hash)
+        .chain_update(&padded_nonce)
+        .chain_update(&padded_vault)
         .finalize();
 
     let final_digest = Keccak256::new()
-        .chain_営業(b"\x19\x01")
-        .chain_営業(&domain_separator)
-        .chain_営業(&message_hash)
+        .chain_update(b"\x19\x01")
+        .chain_update(&domain_separator)
+        .chain_update(&message_hash)
         .finalize();
 
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&final_digest);
-    out
+    final_digest.into()
 }
 
 /// Generates a valid L1 transaction signature without intermediate side effects.
@@ -210,7 +201,7 @@ pub fn sign_l1_action(
     nonce: u64,
 ) -> Result<HexSignature, WalletError> {
     let signing_key =
-        SigningKey::from_slice(private_key.deref()).map_err(|_| WalletError::CryptoFailure)?;
+        SigningKey::from_slice(&**private_key).map_err(|_| WalletError::CryptoFailure)?;
     let message_digest = compute_eip712_hash(action_hash, nonce, None);
 
     let (signature, recovery_id) = signing_key
@@ -292,19 +283,6 @@ pub fn sign_l1_action(
     Ok(HexSignature::new(hex_str))
 }
 
-// Ext-trait patch to offer clean immutable builder chains on `Keccak256` instances
-trait ImmutableHasher {
-    fn chain_営業(self, data: &[u8]) -> Self;
-}
-impl ImmutableHasher for Keccak256 {
-    #[inline]
-    fn chain_営業(self, data: &[u8]) -> Self {
-        let mut hasher = self;
-        hasher.update(data);
-        hasher
-    }
-}
-
 // =========================================================================
 // GLASS BOX TESTS (Crypto Structural Laws)
 // =========================================================================
@@ -315,7 +293,7 @@ mod tests {
     #[test]
     fn pure_hex_encoder_must_match_known_canonical_outputs() {
         let payload = [0xDE, 0xAD, 0xBE, 0xEF];
-        assert_eq!(pure_hex_encode(&payload).deref(), "deadbeef");
+        assert_eq!(&*pure_hex_encode(&payload), "deadbeef");
     }
 
     #[test]
@@ -324,7 +302,7 @@ mod tests {
         raw[31] = 0x01;
         let key = DerivedKey::new(raw);
         let address = private_key_to_address(&key)?;
-        assert_eq!(address.deref().len(), 20);
+        assert_eq!(address.len(), 20);
         Ok(())
     }
 }
@@ -334,7 +312,6 @@ mod tests {
 #[cfg(test)]
 mod verification_tests {
     use super::*;
-    use std::ops::Deref;
 
     /// Test Vector 1: Verifies that a known private scalar produces the exact
     /// canonical Ethereum wallet address derived via uncompressed public key hashing.
@@ -356,9 +333,35 @@ mod verification_tests {
         ];
 
         assert_eq!(
-            derived_address.deref(),
+            &*derived_address,
             &expected_bytes,
             "Address derivation broke from the EIP-55/Keccak public coordinate mapping spec."
+        );
+        Ok(())
+    }
+
+    /// Test Vector 1.1: Hardhat/Anvil Public Test Vector (Account #0)
+    /// PK: ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80
+    /// Address: f39Fd6e51aad88F6F4ce6aB8827279cffFb92266
+    #[test]
+    fn validate_standard_test_address_derivation() -> Result<(), WalletError> {
+        let private_scalar = [
+            0xac, 0x09, 0x74, 0xbe, 0xc3, 0x9a, 0x17, 0xe3, 0x6b, 0xa4, 0xa6, 0xb4, 0xd2, 0x38,
+            0xff, 0x94, 0x4b, 0xac, 0xb4, 0x78, 0xcb, 0xed, 0x5e, 0xfc, 0xae, 0x78, 0x4d, 0x7b,
+            0xf4, 0xf2, 0xff, 0x80,
+        ];
+        let key = DerivedKey::new(private_scalar);
+        let derived_address = private_key_to_address(&key)?;
+
+        let expected_bytes = [
+            0xf3, 0x9f, 0xd6, 0xe5, 0x1a, 0xad, 0x88, 0xf6, 0xf4, 0xce, 0x6a, 0xb8, 0x82, 0x72,
+            0x79, 0xcf, 0xff, 0xb9, 0x22, 0x66,
+        ];
+
+        assert_eq!(
+            &*derived_address,
+            &expected_bytes,
+            "Standard test address derivation vector mismatch."
         );
         Ok(())
     }
@@ -371,7 +374,7 @@ mod verification_tests {
         let hex_out = pure_hex_encode(&edge_bytes);
 
         assert_eq!(
-            hex_out.deref(),
+            &*hex_out,
             "00090a0fff80",
             "Hex encoding combinatorial fold failed to output correct structural string mapping."
         );
@@ -426,10 +429,86 @@ mod verification_tests {
 
         // Assert canonical wire size: 130 hex characters long (65 bytes total)
         assert_eq!(
-            signature_token.deref().len(),
+            signature_token.len(),
             130,
             "Signature format failed to output the required 65-byte (130 character) EIP-2098/712 format."
         );
         Ok(())
+    }
+
+    /// Test Vector 5: EthereumJS Signing Vector 1
+    /// PK: 0x3c9229289a6125f7fdf1885a77bb12c37a8d3b4962d936f7e3084dece32a3ca1
+    /// Message Hash: 0x82ff40c0a986c6a5cfad4ddf4c3aa6996f1a7837f9c398e17e5de5cbd5a12b28
+    /// Expected Sig (r, s, v): 
+    /// r: 0x99e71a99cb2270b8cac5254f9e99b6210c6c10224a1579cf389ef88b20a1abe9
+    /// s: 0x129ff05af364204442bdb53ab6f18a99ab48acc9326fa689f228040429e3ca66
+    /// v: 27
+    #[test]
+    fn validate_ethereumjs_signing_vector() -> Result<(), WalletError> {
+        let private_scalar = [
+            0x3c, 0x92, 0x29, 0x28, 0x9a, 0x61, 0x25, 0xf7, 0xfd, 0xf1, 0x88, 0x5a, 0x77, 0xbb,
+            0x12, 0xc3, 0x7a, 0x8d, 0x3b, 0x49, 0x62, 0xd9, 0x36, 0xf7, 0xe3, 0x08, 0x4d, 0xec,
+            0xe3, 0x2a, 0x3c, 0xa1,
+        ];
+        let key = DerivedKey::new(private_scalar);
+        let message_hash = [
+            0x82, 0xff, 0x40, 0xc0, 0xa9, 0x86, 0xc6, 0xa5, 0xcf, 0xad, 0x4d, 0xdf, 0x4c, 0x3a,
+            0xa6, 0x99, 0x6f, 0x1a, 0x78, 0x37, 0xf9, 0xc3, 0x98, 0xe1, 0x7e, 0x5d, 0xe5, 0xcb,
+            0xd5, 0xa1, 0x2b, 0x28,
+        ];
+
+        let signing_key = SigningKey::from_slice(&*key).map_err(|_| WalletError::CryptoFailure)?;
+        let (signature, recovery_id) = signing_key
+            .sign_prehash_recoverable(&message_hash)
+            .map_err(|_| WalletError::CryptoFailure)?;
+
+        let r = signature.r();
+        let s = signature.s();
+        let v = recovery_id.to_byte() + 27;
+
+        assert_eq!(
+            &*pure_hex_encode(&r.to_bytes()),
+            "99e71a99cb2270b8cac5254f9e99b6210c6c10224a1579cf389ef88b20a1abe9"
+        );
+        assert_eq!(
+            &*pure_hex_encode(&s.to_bytes()),
+            "129ff05af364204442bdb53ab6f18a99ab48acc9326fa689f228040429e3ca66"
+        );
+        assert_eq!(v, 27);
+
+        Ok(())
+    }
+
+    /// Test Vector 6: EIP-712 Standard "Ether Mail" Digest
+    /// Validates the core structural hashing logic against the EIP-712 canonical spec.
+    #[test]
+    fn validate_eip712_standard_ether_mail_digest() {
+        // Canonical Domain Separator from EIP-712 Spec
+        let domain_hash = [
+            0xf2, 0xce, 0xe3, 0x75, 0xfa, 0x42, 0xb4, 0x21, 0x43, 0x80, 0x40, 0x25, 0xfc, 0x44,
+            0x9d, 0xea, 0xfa, 0x50, 0xcc, 0x03, 0x15, 0x9f, 0x83, 0x3b, 0x95, 0x55, 0x06, 0x26,
+            0x69, 0xa9, 0xa1, 0x31,
+        ];
+        // Canonical Message Hash (hashStruct) from EIP-712 Spec
+        let message_hash = [
+            0xc5, 0x2c, 0x0e, 0xe5, 0xd8, 0x42, 0x59, 0x1d, 0xb7, 0x15, 0x96, 0x2d, 0xb3, 0x83,
+            0xd1, 0x62, 0x21, 0x51, 0x63, 0x51, 0xc4, 0xdf, 0x32, 0xcd, 0x27, 0xc2, 0x43, 0xae,
+            0xd0, 0xd1, 0x89, 0xeb,
+        ];
+
+        let final_digest = Keccak256::new()
+            .chain_update(b"\x19\x01")
+            .chain_update(&domain_hash)
+            .chain_update(&message_hash)
+            .finalize();
+
+        // Expected Final Digest: 0xbe6022d78683d0506284643c31c759702591c1d4c8855d3d5839b3051258d9d5
+        let expected_digest = [
+            0xbe, 0x60, 0x22, 0xd7, 0x86, 0x83, 0xd0, 0x50, 0x62, 0x84, 0x64, 0x3c, 0x31, 0xc7,
+            0x59, 0x70, 0x25, 0x91, 0xc1, 0xd4, 0xc8, 0x85, 0x5d, 0x3d, 0x58, 0x39, 0xb3, 0x05,
+            0x12, 0x58, 0xd9, 0xd5,
+        ];
+
+        assert_eq!(final_digest.as_slice(), &expected_digest);
     }
 }

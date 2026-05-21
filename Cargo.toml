@@ -30,4 +30,15 @@ todo = "deny"
 unimplemented = "deny"
 indexing_slicing = "deny"
 shadow_same = "deny"
-mut_mut = "deny"
+shadow_unrelated = "deny"
+shadow_reuse = "deny"
+while_let_on_iterator = "deny" # Pushes you toward .map() and .fold()
+needless_return = "deny"       # Forces expression-oriented implicit returns
+let_and_return = "deny"        # Forces direct expression evaluation
+as_conversions = "deny"        # Forbids raw `as` casts; forces `TryFrom` (safe morphisms)
+pattern_type_mismatch = "deny" # Forces strict type matching, no implicit deref
+
+# 3. State and Mutation Restrictions (The closest native approximation to banning mut)
+mut_mut = "deny"                         # Forbids `&mut &mut` 
+unnecessary_mut_passed = "deny"
+rest_pat_in_fully_bound_structs = "deny" # Forces exhaustive pattern matching on state

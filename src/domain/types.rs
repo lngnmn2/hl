@@ -21,8 +21,7 @@ impl Deref for MnemonicString {
     type Target = str;
     #[inline]
     fn deref(&self) -> &Self::Target {
-        let MnemonicString(inner) = self;
-        inner.deref()
+        &self.0
     }
 }
 
@@ -42,12 +41,11 @@ impl Deref for Seed64 {
     type Target = [u8; 64];
     #[inline]
     fn deref(&self) -> &Self::Target {
-        let Seed64(inner) = self;
-        inner
+        &self.0
     }
 }
 /// A validated cryptographic private key wrapper holding an immutable inner array pointer.
-#[derive(Debug, Clone, Copy, Eq)]
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct DerivedKey([u8; 32]);
 
 impl DerivedKey {
@@ -62,13 +60,12 @@ impl Deref for DerivedKey {
     type Target = [u8; 32];
     #[inline]
     fn deref(&self) -> &Self::Target {
-        let DerivedKey(inner) = self;
-        inner
+        &self.0
     }
 }
 
 /// A validated 20-byte L1/Ethereum hex-compatible address wrapper.
-#[derive(Debug, Clone, Copy, Eq)]
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct WalletAddress([u8; 20]);
 
 impl WalletAddress {
@@ -83,13 +80,12 @@ impl Deref for WalletAddress {
     type Target = [u8; 20];
     #[inline]
     fn deref(&self) -> &Self::Target {
-        let WalletAddress(inner) = self;
-        inner
+        &self.0
     }
 }
 
 /// An immutable, heap-allocated EIP-712 recoverable hex signature string.
-#[derive(Debug, Clone, Eq)]
+#[derive(Debug, Clone, Eq, PartialEq)]
 pub struct HexSignature(Rc<str>);
 
 impl HexSignature {
@@ -104,31 +100,7 @@ impl Deref for HexSignature {
     type Target = str;
     #[inline]
     fn deref(&self) -> &Self::Target {
-        let HexSignature(inner) = self;
-        inner.deref()
-    }
-}
-
-// --- Syntactically Uniform Algebraic Equivalence Implementations ---
-
-impl PartialEq for DerivedKey {
-    #[inline]
-    fn eq(&self, other: &Self) -> bool {
-        self.deref() == other.deref()
-    }
-}
-
-impl PartialEq for WalletAddress {
-    #[inline]
-    fn eq(&self, other: &Self) -> bool {
-        self.deref() == other.deref()
-    }
-}
-
-impl PartialEq for HexSignature {
-    #[inline]
-    fn eq(&self, other: &Self) -> bool {
-        self.deref() == other.deref()
+        &self.0
     }
 }
 
@@ -166,9 +138,9 @@ mod tests {
     }
 
     #[test]
-    fn hex_signature_must_explicitly_deref() {
+    fn hex_signature_must_exhibit_deref_equivalence() {
         let sig = HexSignature::new(std::rc::Rc::from("0x1234"));
-        assert_eq!(sig.deref(), "0x1234");
+        assert_eq!(&*sig, "0x1234");
     }
     #[test]
     fn derived_key_equality_must_be_reflexive() {
@@ -185,8 +157,8 @@ mod tests {
     }
 
     #[test]
-    fn hex_signature_must_explicitly_deref_without_coercion() {
+    fn hex_signature_must_support_coerced_deref() {
         let sig = HexSignature::new(Rc::from("0xabcdef"));
-        assert_eq!(sig.deref(), "0xabcdef");
+        assert_eq!(&*sig, "0xabcdef");
     }
 }

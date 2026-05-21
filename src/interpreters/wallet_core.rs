@@ -62,7 +62,6 @@ impl DeterministicEngine {
 mod tests {
     use super::*;
     use crate::domain::types::DerivedKey;
-    use std::ops::Deref;
 
     #[test]
     fn should_transition_cleanly_to_ready_on_initialization() -> Result<(), WalletError> {
@@ -74,7 +73,7 @@ mod tests {
             &WalletState::Uninitialized,
             &WalletCommand::Initialize(key),
         )?;
-        match tx.next_state.deref() {
+        match &*tx.next_state {
             WalletState::Ready(ctx) => assert_eq!(ctx.key, key),
             _ => panic!("Illegal state variant generated"),
         }
@@ -89,8 +88,8 @@ mod tests {
             &WalletState::Uninitialized,
             &WalletCommand::Initialize(key),
         )?;
-        match tx.next_state.deref() {
-            WalletState::Ready(ctx) => assert_eq!(ctx.deref().key, key),
+        match &*tx.next_state {
+            WalletState::Ready(ctx) => assert_eq!(ctx.key, key),
             _ => panic!("Illegal state variant generated"),
         }
         Ok(())
