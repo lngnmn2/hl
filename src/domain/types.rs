@@ -11,14 +11,54 @@ pub struct MnemonicString(Rc<str>);
 
 impl MnemonicString {
     /// Safe construction of a mnemonic value type.
-    #[inline]
-    pub fn new(phrase: Rc<str>) -> Self {
-        MnemonicString(phrase)
+    /// Performs basic BIP-39 structural validation.
+    pub fn new(phrase: Rc<str>) -> Result<Self, WalletError> {
+        let word_count = phrase.split_whitespace().count();
+        match word_count {
+            12 | 15 | 18 | 21 | 24 => Ok(MnemonicString(phrase)),
+            _ => Err(WalletError::InvalidMnemonic),
+        }
     }
 }
 
 impl Deref for MnemonicString {
     type Target = str;
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+/// Network selection for net-agnostic execution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Network {
+    /// Hyperliquid Mainnet (Chain ID 1337)
+    #[default]
+    Mainnet,
+    /// Hyperliquid Testnet (Chain ID 421614 / 0x66eee)
+    Testnet,
+}
+
+/// A 64-byte BIP-39 seed array wrapper.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct Seed512([u8; 64]);
+
+impl Seed512 {
+    /// Safe construction of a 512-bit master cryptographic seed.
+    #[inline]
+    pub const fn new(bytes: [u8; 64]) -> Self {
+        Seed512(bytes)
+    }
+}
+
+impl std::fmt::Debug for Seed512 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Seed512").field(&"***REDACTED***").finish()
+    }
+}
+
+impl Deref for Seed512 {
+    type Target = [u8; 64];
     #[inline]
     fn deref(&self) -> &Self::Target {
         &self.0
@@ -160,5 +200,14 @@ mod tests {
     fn hex_signature_must_support_coerced_deref() {
         let sig = HexSignature::new(Rc::from("0xabcdef"));
         assert_eq!(&*sig, "0xabcdef");
+    }
+
+    #[test]
+    fn mnemonic_must_obey_bip39_word_count_laws() {
+        let valid_phrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+        assert!(MnemonicString::new(Rc::from(valid_phrase)).is_ok());
+
+        let invalid_phrase = "abandon abandon";
+        assert!(MnemonicString::new(Rc::from(invalid_phrase)).is_err());
     }
 }

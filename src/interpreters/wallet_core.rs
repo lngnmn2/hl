@@ -4,7 +4,7 @@
 
 use crate::domain::crypto::{private_key_to_address, sign_l1_action};
 use crate::domain::state::{ActiveContext, WalletCommand, WalletEffect, WalletState};
-use crate::domain::types::WalletError;
+use crate::domain::types::{Network, WalletError};
 use std::rc::Rc;
 
 /// Sealed state translation block representing the total outcome of an execution cycle.
@@ -26,6 +26,7 @@ impl DeterministicEngine {
     pub fn interpret(
         current_state: &WalletState,
         command: &WalletCommand,
+        network: Network,
     ) -> Result<Transition, WalletError> {
         match (current_state, command) {
             (WalletState::Uninitialized, WalletCommand::Initialize(key)) => {
@@ -38,7 +39,7 @@ impl DeterministicEngine {
             }
 
             (WalletState::Ready(ctx), WalletCommand::SignAction { action_hash, nonce }) => {
-                let signature = sign_l1_action(&ctx.key, action_hash, *nonce)?;
+                let signature = sign_l1_action(&ctx.key, action_hash, *nonce, network)?;
                 Ok(Transition {
                     next_state: Rc::new(WalletState::Ready(Rc::clone(ctx))),
                     effects: Rc::from([WalletEffect::ActionSigned { signature }]),
@@ -72,6 +73,7 @@ mod tests {
         let tx = DeterministicEngine::interpret(
             &WalletState::Uninitialized,
             &WalletCommand::Initialize(key),
+            Network::Mainnet,
         )?;
         match &*tx.next_state {
             WalletState::Ready(ctx) => assert_eq!(ctx.key, key),
@@ -87,6 +89,7 @@ mod tests {
         let tx = DeterministicEngine::interpret(
             &WalletState::Uninitialized,
             &WalletCommand::Initialize(key),
+            Network::Mainnet,
         )?;
         match &*tx.next_state {
             WalletState::Ready(ctx) => assert_eq!(ctx.key, key),

@@ -10,6 +10,10 @@ thiserror = "2.0"
 # Community-audited cryptographic primitives
 k256 = { version = "0.13", features = ["ecdsa", "sha256"] }
 sha3 = "0.12"
+sha2 = "0.10"
+hmac = "0.12"
+pbkdf2 = { version = "0.12", features = ["simple"] }
+subtle = "2.5"
 
 [lints.rust]
 unsafe_code = "deny"

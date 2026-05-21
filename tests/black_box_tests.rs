@@ -2,7 +2,7 @@
 //! must passs
 
 use flash35::domain::state::{WalletCommand, WalletEffect, WalletState};
-use flash35::domain::types::{DerivedKey, WalletError};
+use flash35::domain::types::{DerivedKey, Network, WalletError};
 use flash35::interpreters::wallet_core::DeterministicEngine;
 
 #[test]
@@ -15,7 +15,7 @@ fn verification_of_complete_hyperliquid_pipeline_laws() -> Result<(), WalletErro
     let state_0 = WalletState::Uninitialized;
     let cmd_0 = WalletCommand::Initialize(key);
 
-    let tx_0 = DeterministicEngine::interpret(&state_0, &cmd_0)?;
+    let tx_0 = DeterministicEngine::interpret(&state_0, &cmd_0, Network::Mainnet)?;
 
     let onboarding_address = match tx_0.effects.get(0).ok_or(WalletError::CryptoFailure)? {
         WalletEffect::IdentityEstablished { address } => Ok(*address),
@@ -32,7 +32,7 @@ fn verification_of_complete_hyperliquid_pipeline_laws() -> Result<(), WalletErro
         nonce: monotonic_sequence_nonce,
     };
 
-    let tx_1 = DeterministicEngine::interpret(&tx_0.next_state, &cmd_1)?;
+    let tx_1 = DeterministicEngine::interpret(&tx_0.next_state, &cmd_1, Network::Mainnet)?;
 
     // Assert total state persistence via pointer comparisons
     assert_eq!(tx_0.next_state, tx_1.next_state);
@@ -47,7 +47,7 @@ fn verification_of_complete_hyperliquid_pipeline_laws() -> Result<(), WalletErro
 
     // Phase 3: Orderly State Termination
     let tx_exit =
-        DeterministicEngine::interpret(&tx_1.next_state, &WalletCommand::Evacuate)?;
+        DeterministicEngine::interpret(&tx_1.next_state, &WalletCommand::Evacuate, Network::Mainnet)?;
     assert_eq!(&*tx_exit.next_state, &WalletState::Closed);
 
     Ok(())
