@@ -33,23 +33,32 @@ impl DeterministicEngine {
                 Ok(mnemonic) => match mnemonic_to_seed(&mnemonic, "") {
                     seed => match derive_hd_path_recursively(&seed) {
                         Ok(key) => match private_key_to_address(&key) {
-                            Ok(address) => match Rc::new(ActiveContext { key, address }) {
-                                next_ctx => match pure_hex_encode(&*key) {
-                                    key_hex => Ok(Transition {
-                                        next_state: Rc::new(WalletState::Ready(next_ctx)),
-                                        effects: Rc::from([
-                                            WalletEffect::MnemonicGenerated { mnemonic: mnemonic.clone() },
-                                            WalletEffect::IdentityEstablished { address },
-                                            WalletEffect::DataExported { 
-                                                kind: Rc::from("mnemonic"), 
-                                                payload: Rc::from((*mnemonic).to_string()) 
-                                            },
-                                            WalletEffect::DataExported { 
-                                                kind: Rc::from("private-key"), 
-                                                payload: Rc::from((*key_hex).to_string()) 
-                                            },
-                                        ]),
-                                    })
+                            Ok(address) => match mnemonic_to_seed(&mnemonic, "") {
+                                // Verification Step: Immediate restoration dry-run
+                                v_seed => match derive_hd_path_recursively(&v_seed) {
+                                    Ok(v_key) => match (v_key == key, private_key_to_address(&v_key)) {
+                                        (true, Ok(v_address)) if v_address == address => match Rc::new(ActiveContext { key, address }) {
+                                            next_ctx => match pure_hex_encode(&*key) {
+                                                key_hex => Ok(Transition {
+                                                    next_state: Rc::new(WalletState::Ready(next_ctx)),
+                                                    effects: Rc::from([
+                                                        WalletEffect::MnemonicGenerated { mnemonic: mnemonic.clone() },
+                                                        WalletEffect::IdentityEstablished { address },
+                                                        WalletEffect::DataExported { 
+                                                            kind: Rc::from("mnemonic"), 
+                                                            payload: Rc::from((*mnemonic).to_string()) 
+                                                        },
+                                                        WalletEffect::DataExported { 
+                                                            kind: Rc::from("private-key"), 
+                                                            payload: Rc::from((*key_hex).to_string()) 
+                                                        },
+                                                    ]),
+                                                })
+                                            }
+                                        },
+                                        _ => Err(WalletError::CryptoFailure),
+                                    },
+                                    Err(e) => Err(e),
                                 }
                             },
                             Err(e) => Err(e),
