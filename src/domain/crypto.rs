@@ -178,6 +178,110 @@ pub fn scale_to_precision(value: &str) -> Result<u64, WalletError> {
     }
 }
 
+/// Helper to hash a string for EIP-712 (keccak256 of utf8 bytes).
+#[inline]
+fn hash_string(s: &str) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&Keccak256::digest(s.as_bytes()));
+    out
+}
+
+/// Helper to pad an address to 32 bytes for EIP-712.
+#[inline]
+fn pad_address(addr: &WalletAddress) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    out[12..32].copy_from_slice(&**addr);
+    out
+}
+
+/// Pure mathematical construction of the Approve Agent administrative hash.
+/// This is a "User-Signed" action using the administrative EIP-712 domain.
+#[inline]
+pub fn compute_approve_agent_hash(
+    agent_address: &WalletAddress,
+    agent_name: &str,
+    nonce: u64,
+    network: Network,
+) -> [u8; 32] {
+    // Domain Separator for administrative actions
+    // Name: "HyperliquidSignTransaction", Version: "1", ChainID: network.l1_chain_id()
+    let domain_type_hash = [
+        0x8b, 0x73, 0xc3, 0xc6, 0x9b, 0xa8, 0xac, 0x3d, 0x81, 0xba, 0xee, 0x65, 0xfa, 0x3d, 0xab,
+        0x8a, 0x56, 0x11, 0x1d, 0xda, 0x89, 0xa0, 0x4d, 0xb8, 0x24, 0x9d, 0x01, 0x93, 0x7a, 0xbc,
+        0x0b, 0x7a,
+    ];
+    let name_hash = hash_string("HyperliquidSignTransaction");
+    let version_hash = hash_string("1");
+    let chain_id_bytes = network.l1_chain_id().to_be_bytes();
+    let mut padded_chain_id = [0u8; 32];
+    padded_chain_id[24..32].copy_from_slice(&chain_id_bytes);
+    
+    let verifying_contract_bytes = [0u8; 32];
+
+    let domain_separator = Keccak256::new()
+        .chain_update(&domain_type_hash)
+        .chain_update(&name_hash)
+        .chain_update(&version_hash)
+        .chain_update(&padded_chain_id)
+        .chain_update(&verifying_contract_bytes)
+        .finalize();
+
+    // TypeHash: keccak256("HyperliquidTransaction:ApproveAgent(string hyperliquidChain,address agentAddress,string agentName,uint64 nonce)")
+    let approve_agent_type_hash = [
+        0xc2, 0x82, 0x0a, 0x91, 0x80, 0x58, 0x2e, 0x62, 0x4b, 0x58, 0x2a, 0x82, 0x81, 0xa2, 0x52,
+        0x56, 0x0d, 0x56, 0x12, 0x0e, 0x90, 0x85, 0x5b, 0x36, 0x22, 0x3e, 0xf6, 0x7a, 0x9a, 0x02,
+        0x86, 0x4e,
+    ];
+
+    let chain_name_hash = hash_string(network.name());
+    let agent_addr_padded = pad_address(agent_address);
+    let agent_name_hash = hash_string(agent_name);
+    
+    let mut nonce_bytes = [0u8; 32];
+    nonce_bytes[24..32].copy_from_slice(&nonce.to_be_bytes());
+
+    let message_hash = Keccak256::new()
+        .chain_update(&approve_agent_type_hash)
+        .chain_update(&chain_name_hash)
+        .chain_update(&agent_addr_padded)
+        .chain_update(&agent_name_hash)
+        .chain_update(&nonce_bytes)
+        .finalize();
+
+    let final_digest = Keccak256::new()
+        .chain_update(b"\x19\x01")
+        .chain_update(&domain_separator)
+        .chain_update(&message_hash)
+        .finalize();
+
+    final_digest.into()
+}
+
+/// Generates a valid User-Signed administrative signature (e.g. Approve Agent).
+#[inline]
+pub fn sign_user_signed_action(
+    private_key: &DerivedKey,
+    agent_address: &WalletAddress,
+    agent_name: &str,
+    nonce: u64,
+    network: Network,
+) -> Result<HexSignature, WalletError> {
+    let signing_key =
+        SigningKey::from_slice(&**private_key).map_err(|_| WalletError::CryptoFailure)?;
+    let message_digest = compute_approve_agent_hash(agent_address, agent_name, nonce, network);
+
+    let (signature, recovery_id) = signing_key
+        .sign_prehash_recoverable(&message_digest)
+        .map_err(|_| WalletError::CryptoFailure)?;
+
+    let sig_bytes = signature.to_bytes();
+    let mut payload = [0u8; 65];
+    payload[..64].copy_from_slice(&sig_bytes);
+    payload[64] = recovery_id.to_byte();
+
+    Ok(HexSignature::new(pure_hex_encode(&payload)))
+}
+
 /// Derives a clean Ethereum wallet identity address from a Private Key without mut references.
 #[inline]
 pub fn private_key_to_address(private_key: &DerivedKey) -> Result<WalletAddress, WalletError> {
@@ -210,6 +314,7 @@ pub fn compute_eip712_hash(
     vault_address: Option<&WalletAddress>,
     network: Network,
 ) -> [u8; 32] {
+    // ... (rest of the function remains the same, just showing the boundary)
     // Standard Hyperliquid Mainnet Domain Separator Hashes
     let domain_type_hash = [
         0x8b, 0x73, 0xc3, 0xc6, 0x9b, 0xa8, 0xac, 0x3d, 0x81, 0xba, 0xee, 0x65, 0xfa, 0x3d, 0xab,

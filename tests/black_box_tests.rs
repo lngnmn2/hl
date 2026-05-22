@@ -30,6 +30,7 @@ fn verification_of_complete_hyperliquid_pipeline_laws() -> Result<(), WalletErro
     let cmd_1 = WalletCommand::SignAction {
         action_hash: mock_action_payload_hash,
         nonce: monotonic_sequence_nonce,
+        vault_address: None,
     };
 
     let tx_1 = DeterministicEngine::interpret(&tx_0.next_state, &cmd_1, Network::Mainnet)?;

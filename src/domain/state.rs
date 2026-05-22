@@ -2,18 +2,29 @@
 //! Declarative, memory-safe data layers managing the client lifecycle.
 #![deny(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use crate::domain::types::{DerivedKey, HexSignature, WalletAddress};
+use crate::domain::types::{DerivedKey, HexSignature, MnemonicString, WalletAddress};
 use std::rc::Rc;
 
 /// Closed ADT for all incoming instructions within the client runtime domain.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WalletCommand {
     /// Bootstraps the application state with a private key.
     Initialize(DerivedKey),
+    /// Restores the wallet from a mnemonic seed phrase.
+    Restore(MnemonicString),
     /// Triggers an L1 transaction signature step.
     SignAction {
         /// Precalculated 32-byte action hash.
         action_hash: [u8; 32],
+        /// Strict monotonic sequence parameter.
+        nonce: u64,
+        /// Optional vault address context.
+        vault_address: Option<WalletAddress>,
+    },
+    /// Authorizes a specific agent key for trading.
+    AuthorizeAgent {
+        /// The agent's derived private key.
+        agent_key: DerivedKey,
         /// Strict monotonic sequence parameter.
         nonce: u64,
     },
@@ -33,6 +44,11 @@ pub enum WalletEffect {
     ActionSigned {
         /// Verifiable hex signature payload.
         signature: HexSignature,
+    },
+    /// Emitted upon successful agent authorization.
+    AgentAuthorized {
+        /// The authorized agent's identity.
+        agent_address: WalletAddress,
     },
     /// Terminal closure state token.
     Terminated,
