@@ -46,3 +46,7 @@ pattern_type_mismatch = "deny" # Forces strict type matching, no implicit deref
 mut_mut = "deny"                         # Forbids `&mut &mut` 
 unnecessary_mut_passed = "deny"
 rest_pat_in_fully_bound_structs = "deny" # Forces exhaustive pattern matching on state
+
+implicit_clone = "deny"
+rc_buffer = "deny"
+mutable_key_type = "deny"
