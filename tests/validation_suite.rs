@@ -27,7 +27,7 @@ fn test_bip39_seed_derivation() -> Result<(), WalletError> {
 
 /// Vector 2: BIP-44 Path Derivation (m/44'/60'/0'/0/0)
 /// Target: Ethereum Address from "abandon..." mnemonic
-const EXPECTED_ADDRESS: &str = "9858effd232b4033e47d90003b41ec4b1cc4f394";
+const EXPECTED_ADDRESS: &str = "9858effd232b4033e47d90003d41ec34ecaeda94";
 
 #[test]
 fn test_bip44_hd_wallet_derivation() -> Result<(), WalletError> {

@@ -2,15 +2,16 @@
 //! Completely mutation-free EIP-712 structure hashing using k256 and sha3.
 #![deny(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use k256::Scalar;
 use hmac::{Hmac, Mac};
+use k256::elliptic_curve::ScalarPrimitive;
+use k256::Secp256k1;
 use pbkdf2::pbkdf2;
 use sha2::Sha512;
 use sha3::{Digest, Keccak256};
-// use k256::ecdsa::{SigningKey, Signature, RecoveryId};
 use crate::domain::types::{DerivedKey, HexSignature, Network, Seed512, WalletAddress, WalletError};
 use k256::ecdsa::SigningKey;
 use std::rc::Rc;
+use std::ops::Add;
 
 /// Pure functional PBKDF2 transformer mapping mnemonic phrases to 512-bit seeds.
 /// Ports the standard BIP-39 algorithm: HMAC-SHA512 with 2048 iterations.
@@ -45,11 +46,13 @@ fn derive_master_node(seed: &Seed512) -> Result<HdNode, WalletError> {
 }
 
 /// Helper to add a 32-byte value to the private key modulo n (the curve order).
+/// Implements Child Key Derivation (CKD) addition: ki = (IL + kpar) mod n.
 #[inline]
 fn add_scalars(k1: &[u8; 32], k2: &[u8; 32]) -> Result<[u8; 32], WalletError> {
-    let s1 = Scalar::from_bytes_mod_order(*k1);
-    let s2 = Scalar::from_bytes_mod_order(*k2);
-    let res = s1 + s2;
+    // IL must be less than n for valid BIP-32 derivation
+    let s1 = ScalarPrimitive::<Secp256k1>::from_slice(k1).map_err(|_| WalletError::CryptoFailure)?;
+    let s2 = ScalarPrimitive::<Secp256k1>::from_slice(k2).map_err(|_| WalletError::CryptoFailure)?;
+    let res = s1.add(s2);
     if bool::from(res.is_zero()) {
         return Err(WalletError::CryptoFailure);
     }
@@ -79,6 +82,7 @@ fn derive_hardened_child(parent: HdNode, index: u32) -> Result<HdNode, WalletErr
 #[inline]
 fn derive_normal_child(parent: HdNode, index: u32) -> Result<HdNode, WalletError> {
     let signing_key = SigningKey::from_slice(&parent.key).map_err(|_| WalletError::CryptoFailure)?;
+    // BIP-32 requires COMPRESSED public keys for normal child derivation HMAC input
     let public_bytes = signing_key.verifying_key().to_encoded_point(true);
     
     let mut mac = Hmac::<Sha512>::new_from_slice(&parent.chain_code).map_err(|_| WalletError::CryptoFailure)?;

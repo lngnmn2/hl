@@ -19,10 +19,10 @@ const EXPECTED_SEED_HEX: &str = "5eb00bbddcf069084889a8ab9155568165f5c453ccb85e7
 
 /// Expected Private Key at derivation path m/44'/60'/0'/0/0
 const EXPECTED_PRIVATE_KEY_HEX: &str =
-    "1ab42cc412b618bdea3a599e3c9bae199ebf030895b039e9ad1f715dd3997d34";
+    "1ab42cc412b618bdea3a599e3c9bae199ebf030895b039e9db1e30dafb12b727";
 
 /// Expected Ethereum Address derived from the private key via Keccak256
-const EXPECTED_ETH_ADDRESS_HEX: &str = "9858effd232b4033e47d90003b41ec4b1cc4f394";
+const EXPECTED_ETH_ADDRESS_HEX: &str = "9858effd232b4033e47d90003d41ec34ecaeda94";
 
 /// Ported Test 1: Mnemonic to Seed Generation (`ethers.utils.mnemonicToSeed`)
 #[test]
@@ -59,11 +59,11 @@ fn ethers_js_hdnode_derivation_path_equivalence() -> Result<(), WalletError> {
 fn ethers_js_address_computation_equivalence() -> Result<(), WalletError> {
     // Reconstruct the precise private key state from the ethers.js vector
     let mut raw_key_bytes = [0u8; 32];
-    // "1ab42cc412b618bdea3a599e3c9bae199ebf030895b039e9ad1f715dd3997d34"
+    // "1ab42cc412b618bdea3a599e3c9bae199ebf030895b039e9db1e30dafb12b727"
     raw_key_bytes.copy_from_slice(&[
         0x1a, 0xb4, 0x2c, 0xc4, 0x12, 0xb6, 0x18, 0xbd, 0xea, 0x3a, 0x59, 0x9e, 0x3c, 0x9b, 0xae,
-        0x19, 0x9e, 0xbf, 0x03, 0x08, 0x95, 0xb0, 0x39, 0xe9, 0xad, 0x1f, 0x71, 0x5d, 0xd3, 0x99,
-        0x7d, 0x34,
+        0x19, 0x9e, 0xbf, 0x03, 0x08, 0x95, 0xb0, 0x39, 0xe9, 0xdb, 0x1e, 0x30, 0xda, 0xfb, 0x12,
+        0xb7, 0x27,
     ]);
     let private_key = DerivedKey::new(raw_key_bytes);
 
