@@ -117,7 +117,7 @@ mod tests {
     #[test]
     fn should_restore_from_mnemonic_equivalence() -> Result<(), WalletError> {
         let phrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
-        let mnemonic = MnemonicString::new(Rc::from(phrase))?;
+        let mnemonic = MnemonicString::try_new(Rc::from(phrase))?;
         
         let tx = DeterministicEngine::interpret(
             &WalletState::Uninitialized,

@@ -79,7 +79,7 @@ async fn process_command(
     match parts.as_slice() {
         ["restore", mnemonic_parts @ ..] => {
             let phrase = mnemonic_parts.join(" ");
-            let mnemonic = flash35::domain::types::MnemonicString::new(Rc::from(phrase))?;
+            let mnemonic = flash35::domain::types::MnemonicString::try_new(Rc::from(phrase))?;
             DeterministicEngine::interpret(state, &WalletCommand::Restore(mnemonic), network)
         }
         ["balance"] => {
@@ -95,7 +95,7 @@ async fn process_command(
         }
         ["authorize", agent_mnemonic_parts @ ..] => {
             let phrase = agent_mnemonic_parts.join(" ");
-            let mnemonic = flash35::domain::types::MnemonicString::new(Rc::from(phrase))?;
+            let mnemonic = flash35::domain::types::MnemonicString::try_new(Rc::from(phrase))?;
             let seed = mnemonic_to_seed(&mnemonic, "");
             let agent_key = derive_hd_path_recursively(&seed)?;
             let nonce = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| WalletError::CryptoFailure)?.as_millis() as u64;

@@ -27,7 +27,7 @@ const EXPECTED_ETH_ADDRESS_HEX: &str = "9858effd232b4033e47d90003d41ec34ecaeda94
 /// Ported Test 1: Mnemonic to Seed Generation (`ethers.utils.mnemonicToSeed`)
 #[test]
 fn ethers_js_mnemonic_to_seed_equivalence() -> Result<(), WalletError> {
-    let phrase = MnemonicString::new(Rc::from(ETHERS_JS_TEST_MNEMONIC))?;
+    let phrase = MnemonicString::try_new(Rc::from(ETHERS_JS_TEST_MNEMONIC))?;
 
     // Evaluate the pure combinatorial fold over PBKDF2
     let calculated_seed = mnemonic_to_seed(&phrase, "");
@@ -42,7 +42,7 @@ fn ethers_js_mnemonic_to_seed_equivalence() -> Result<(), WalletError> {
 /// Ported Test 2: Hierarchical Deterministic Derivation (`ethers.Wallet.fromMnemonic`)
 #[test]
 fn ethers_js_hdnode_derivation_path_equivalence() -> Result<(), WalletError> {
-    let phrase = MnemonicString::new(Rc::from(ETHERS_JS_TEST_MNEMONIC))?;
+    let phrase = MnemonicString::try_new(Rc::from(ETHERS_JS_TEST_MNEMONIC))?;
     let seed = mnemonic_to_seed(&phrase, "");
 
     // Execute the nested HMAC-SHA512 transformations across the m/44'/60'/0'/0/0 path

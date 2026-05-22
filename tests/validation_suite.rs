@@ -15,7 +15,7 @@ const EXPECTED_SEED: &str = "5eb00bbddcf069084889a8ab9155568165f5c453ccb85e70811
 
 #[test]
 fn test_bip39_seed_derivation() -> Result<(), WalletError> {
-    let phrase = MnemonicString::new(Rc::from(MNEMONIC))?;
+    let phrase = MnemonicString::try_new(Rc::from(MNEMONIC))?;
     let seed = mnemonic_to_seed(&phrase, "");
     let hex_seed = pure_hex_encode(&*seed);
     assert_eq!(
@@ -31,7 +31,7 @@ const EXPECTED_ADDRESS: &str = "9858effd232b4033e47d90003d41ec34ecaeda94";
 
 #[test]
 fn test_bip44_hd_wallet_derivation() -> Result<(), WalletError> {
-    let phrase = MnemonicString::new(Rc::from(MNEMONIC))?;
+    let phrase = MnemonicString::try_new(Rc::from(MNEMONIC))?;
     let seed = mnemonic_to_seed(&phrase, "");
     let derived_key = derive_hd_path_recursively(&seed)?;
     let address = private_key_to_address(&derived_key)?;

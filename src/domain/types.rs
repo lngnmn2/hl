@@ -164,6 +164,7 @@ impl DerivedKey {
     }
 }
 
+
 impl Deref for DerivedKey {
     type Target = [u8; 32];
     #[inline]
@@ -190,6 +191,7 @@ impl WalletAddress {
         WalletAddress(bytes)
     }
 }
+
 
 impl Deref for WalletAddress {
     type Target = [u8; 20];

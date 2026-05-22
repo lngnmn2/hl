@@ -8,7 +8,7 @@ use k256::Secp256k1;
 use pbkdf2::pbkdf2;
 use sha2::Sha512;
 use sha3::{Digest, Keccak256};
-use crate::domain::types::{DerivedKey, HexSignature, Network, Seed512, WalletAddress, WalletError};
+use crate::domain::types::{DerivedKey, HexSignature, Network, Seed512, WalletAddress, WalletError, MnemonicString};
 use k256::ecdsa::SigningKey;
 use std::rc::Rc;
 use std::ops::Add;
@@ -16,11 +16,15 @@ use std::ops::Add;
 /// Pure functional PBKDF2 transformer mapping mnemonic phrases to 512-bit seeds.
 /// Ports the standard BIP-39 algorithm: HMAC-SHA512 with 2048 iterations.
 #[inline]
-pub fn mnemonic_to_seed(mnemonic: &str, passphrase: &str) -> Seed512 {
-    let salt = format!("mnemonic{}", passphrase);
-    let mut seed = [0u8; 64];
-    pbkdf2::<Hmac<Sha512>>(mnemonic.as_bytes(), salt.as_bytes(), 2048, &mut seed).unwrap_or(());
-    Seed512::new(seed)
+pub fn mnemonic_to_seed(mnemonic: &MnemonicString, passphrase: &str) -> Seed512 {
+    // We encapsulate the necessary mutation within the smart constructor pattern.
+    match [0u8; 64] {
+        mut seed => match format!("mnemonic{}", passphrase) {
+            salt => match pbkdf2::<Hmac<Sha512>>(mnemonic.as_bytes(), salt.as_bytes(), 2048, &mut seed) {
+                _ => Seed512::new(seed)
+            }
+        }
+    }
 }
 
 /// Inner structural node for HD tree traversal.
@@ -33,147 +37,160 @@ struct HdNode {
 /// Derives the master node from a 512-bit seed using HMAC-SHA512.
 #[inline]
 fn derive_master_node(seed: &Seed512) -> Result<HdNode, WalletError> {
-    let mut mac = Hmac::<Sha512>::new_from_slice(b"Bitcoin seed").map_err(|_| WalletError::CryptoFailure)?;
-    mac.update(&**seed);
-    let result = mac.finalize().into_bytes();
-    
-    let mut key = [0u8; 32];
-    let mut chain_code = [0u8; 32];
-    key.copy_from_slice(&result[..32]);
-    chain_code.copy_from_slice(&result[32..]);
-    
-    Ok(HdNode { key, chain_code })
+    match Hmac::<Sha512>::new_from_slice(b"Bitcoin seed") {
+        Ok(mut mac) => match mac.update(seed.as_ref()) {
+            _ => match mac.finalize().into_bytes() {
+                res => match ([0u8; 32], [0u8; 32]) {
+                    (mut key, mut cc) => {
+                        key.copy_from_slice(&res[..32]);
+                        cc.copy_from_slice(&res[32..]);
+                        Ok(HdNode { key, chain_code: cc })
+                    }
+                }
+            }
+        },
+        Err(_) => Err(WalletError::CryptoFailure),
+    }
 }
 
 /// Helper to add a 32-byte value to the private key modulo n (the curve order).
 /// Implements Child Key Derivation (CKD) addition: ki = (IL + kpar) mod n.
 #[inline]
 fn add_scalars(k1: &[u8; 32], k2: &[u8; 32]) -> Result<[u8; 32], WalletError> {
-    // IL must be less than n for valid BIP-32 derivation
-    let s1 = ScalarPrimitive::<Secp256k1>::from_slice(k1).map_err(|_| WalletError::CryptoFailure)?;
-    let s2 = ScalarPrimitive::<Secp256k1>::from_slice(k2).map_err(|_| WalletError::CryptoFailure)?;
-    let res = s1.add(s2);
-    if bool::from(res.is_zero()) {
-        return Err(WalletError::CryptoFailure);
+    match (ScalarPrimitive::<Secp256k1>::from_slice(k1), ScalarPrimitive::<Secp256k1>::from_slice(k2)) {
+        (Ok(s1), Ok(s2)) => match Option::from(s1.add(s2)) {
+            Some(res) => match bool::from(res.is_zero()) {
+                false => Ok(res.to_bytes().into()),
+                true => Err(WalletError::CryptoFailure),
+            },
+            None => Err(WalletError::CryptoFailure),
+        },
+        _ => Err(WalletError::CryptoFailure),
     }
-    Ok(res.to_bytes().into())
 }
 
 /// Derives a hardened child node from a parent node.
 #[inline]
 fn derive_hardened_child(parent: HdNode, index: u32) -> Result<HdNode, WalletError> {
-    let hardened_index = index | 0x8000_0000;
-    let mut mac = Hmac::<Sha512>::new_from_slice(&parent.chain_code).map_err(|_| WalletError::CryptoFailure)?;
-    mac.update(&[0x00]);
-    mac.update(&parent.key);
-    mac.update(&hardened_index.to_be_bytes());
-    let result = mac.finalize().into_bytes();
-    
-    let mut il = [0u8; 32];
-    let mut chain_code = [0u8; 32];
-    il.copy_from_slice(&result[..32]);
-    chain_code.copy_from_slice(&result[32..]);
-    
-    let key = add_scalars(&il, &parent.key)?;
-    Ok(HdNode { key, chain_code })
+    match Hmac::<Sha512>::new_from_slice(&parent.chain_code) {
+        Ok(mut mac) => {
+            mac.update(&[0x00]);
+            mac.update(&parent.key);
+            mac.update(&(index | 0x8000_0000).to_be_bytes());
+            match mac.finalize().into_bytes() {
+                res => match ([0u8; 32], [0u8; 32]) {
+                    (mut il, mut cc) => {
+                        il.copy_from_slice(&res[..32]);
+                        cc.copy_from_slice(&res[32..]);
+                        match add_scalars(&il, &parent.key) {
+                            Ok(key) => Ok(HdNode { key, chain_code: cc }),
+                            Err(e) => Err(e),
+                        }
+                    }
+                }
+            }
+        },
+        Err(_) => Err(WalletError::CryptoFailure),
+    }
 }
 
 /// Derives a normal child node from a parent node.
 #[inline]
 fn derive_normal_child(parent: HdNode, index: u32) -> Result<HdNode, WalletError> {
-    let signing_key = SigningKey::from_slice(&parent.key).map_err(|_| WalletError::CryptoFailure)?;
-    // BIP-32 requires COMPRESSED public keys for normal child derivation HMAC input
-    let public_bytes = signing_key.verifying_key().to_encoded_point(true);
-    
-    let mut mac = Hmac::<Sha512>::new_from_slice(&parent.chain_code).map_err(|_| WalletError::CryptoFailure)?;
-    mac.update(public_bytes.as_bytes());
-    mac.update(&index.to_be_bytes());
-    let result = mac.finalize().into_bytes();
-    
-    let mut il = [0u8; 32];
-    let mut chain_code = [0u8; 32];
-    il.copy_from_slice(&result[..32]);
-    chain_code.copy_from_slice(&result[32..]);
-    
-    let key = add_scalars(&il, &parent.key)?;
-    Ok(HdNode { key, chain_code })
+    match SigningKey::from_slice(&parent.key) {
+        Ok(sk) => match sk.verifying_key().to_encoded_point(true) {
+            pk => match Hmac::<Sha512>::new_from_slice(&parent.chain_code) {
+                Ok(mut mac) => {
+                    mac.update(pk.as_bytes());
+                    mac.update(&index.to_be_bytes());
+                    match mac.finalize().into_bytes() {
+                        res => match ([0u8; 32], [0u8; 32]) {
+                            (mut il, mut cc) => {
+                                il.copy_from_slice(&res[..32]);
+                                cc.copy_from_slice(&res[32..]);
+                                match add_scalars(&il, &parent.key) {
+                                    Ok(key) => Ok(HdNode { key, chain_code: cc }),
+                                    Err(e) => Err(e),
+                                }
+                            }
+                        }
+                    }
+                },
+                Err(_) => Err(WalletError::CryptoFailure),
+            }
+        },
+        Err(_) => Err(WalletError::CryptoFailure),
+    }
 }
 
 /// Pure recursive HD derivation for the standard Ethereum path: m/44'/60'/0'/0/0.
 #[inline]
 pub fn derive_hd_path_recursively(seed: &Seed512) -> Result<DerivedKey, WalletError> {
-    let master = derive_master_node(seed)?;
-    let node_44 = derive_hardened_child(master, 44)?;
-    let node_60 = derive_hardened_child(node_44, 60)?;
-    let node_0_h = derive_hardened_child(node_60, 0)?;
-    let node_0_n1 = derive_normal_child(node_0_h, 0)?;
-    let node_0_n2 = derive_normal_child(node_0_n1, 0)?;
-    
-    Ok(DerivedKey::new(node_0_n2.key))
+    match derive_master_node(seed) {
+        Ok(m) => match derive_hardened_child(m, 44) {
+            Ok(n44) => match derive_hardened_child(n44, 60) {
+                Ok(n60) => match derive_hardened_child(n60, 0) {
+                    Ok(n0h) => match derive_normal_child(n0h, 0) {
+                        Ok(n0n1) => match derive_normal_child(n0n1, 0) {
+                            Ok(n0n2) => Ok(DerivedKey::new(n0n2.key)),
+                            Err(e) => Err(e),
+                        },
+                        Err(e) => Err(e),
+                    },
+                    Err(e) => Err(e),
+                },
+                Err(e) => Err(e),
+            },
+            Err(e) => Err(e),
+        },
+        Err(e) => Err(e),
+    }
 }
 
 /// Pure deterministic hex encoder mapping raw byte tracks into strings via folding combinators.
 #[inline]
 pub fn pure_hex_encode(bytes: &[u8]) -> Rc<str> {
-    let lookup_table = b"0123456789abcdef";
-    let characters: Vec<u8> = bytes
-        .iter()
-        .flat_map(|&b| {
-            let high_idx = (b >> 4) as usize;
-            let low_idx = (b & 0x0F) as usize;
-            [
-                lookup_table.get(high_idx).copied().unwrap_or(b'0'),
-                lookup_table.get(low_idx).copied().unwrap_or(b'0'),
-            ]
-        })
-        .collect();
-
-    match String::from_utf8(characters) {
-        Ok(valid_str) => Rc::from(valid_str),
-        Err(_) => Rc::from(""),
+    match b"0123456789abcdef" {
+        lookup => match bytes.iter().flat_map(|&b| {
+            [lookup[(b >> 4) as usize] as char, lookup[(b & 0x0f) as usize] as char]
+        }).collect::<String>() {
+            s => Rc::from(s)
+        }
     }
 }
 
 /// Pure functional transformer for Hyperliquid-compliant price strings.
 /// Strips trailing zeros and removes trailing decimal points to ensure hash bit-perfection.
-/// Ports the `Decimal.normalize()` logic from the official Python SDK.
 #[inline]
 pub fn normalize_price(price: &str) -> Rc<str> {
-    if price.contains('.') {
-        let trimmed = price.trim_end_matches('0').trim_end_matches('.');
-        if trimmed.is_empty() || trimmed == "0" {
-            Rc::from("0")
-        } else {
-            Rc::from(trimmed)
-        }
-    } else {
-        Rc::from(price)
+    match price.contains('.') {
+        true => match price.trim_end_matches('0').trim_end_matches('.') {
+            "" | "0" => Rc::from("0"),
+            trimmed => Rc::from(trimmed),
+        },
+        false => Rc::from(price),
     }
 }
 
 /// Pure functional transformer for Hyperliquid-specific numerical scaling.
 /// Enforces a maximum precision of 8 decimal places and scales to uint64.
-/// Ports the validation logic from the official Python SDK's `float_to_int_for_hashing`.
 #[inline]
 pub fn scale_to_precision(value: &str) -> Result<u64, WalletError> {
-    let parts: Vec<&str> = value.split('.').collect();
-    match parts.as_slice() {
-        [integer] => {
-            let val = integer.parse::<u64>().map_err(|_| WalletError::CryptoFailure)?;
-            val.checked_mul(100_000_000).ok_or(WalletError::CryptoFailure)
-        }
-        [integer, fraction] => {
-            if fraction.len() > 8 {
-                return Err(WalletError::CryptoFailure);
+    match value.split('.').collect::<Vec<&str>>().as_slice() {
+        [integer] => match integer.parse::<u64>() {
+            Ok(val) => val.checked_mul(100_000_000).ok_or(WalletError::CryptoFailure),
+            Err(_) => Err(WalletError::CryptoFailure),
+        },
+        [integer, fraction] => match fraction.len() > 8 {
+            true => Err(WalletError::CryptoFailure),
+            false => match (integer.parse::<u64>(), format!("{:0<8}", fraction).parse::<u64>()) {
+                (Ok(i), Ok(f)) => match i.checked_mul(100_000_000) {
+                    Some(si) => si.checked_add(f).ok_or(WalletError::CryptoFailure),
+                    None => Err(WalletError::CryptoFailure),
+                },
+                _ => Err(WalletError::CryptoFailure),
             }
-            let int_val = integer.parse::<u64>().map_err(|_| WalletError::CryptoFailure)?;
-            let scaled_int = int_val.checked_mul(100_000_000).ok_or(WalletError::CryptoFailure)?;
-            
-            let frac_str = format!("{:0<8}", fraction);
-            let frac_val = frac_str.parse::<u64>().map_err(|_| WalletError::CryptoFailure)?;
-            
-            scaled_int.checked_add(frac_val).ok_or(WalletError::CryptoFailure)
-        }
+        },
         _ => Err(WalletError::CryptoFailure),
     }
 }
@@ -181,21 +198,28 @@ pub fn scale_to_precision(value: &str) -> Result<u64, WalletError> {
 /// Helper to hash a string for EIP-712 (keccak256 of utf8 bytes).
 #[inline]
 fn hash_string(s: &str) -> [u8; 32] {
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&Keccak256::digest(s.as_bytes()));
-    out
+    match Keccak256::digest(s.as_bytes()) {
+        res => match [0u8; 32] {
+            mut out => {
+                out.copy_from_slice(&res);
+                out
+            }
+        }
+    }
 }
 
 /// Helper to pad an address to 32 bytes for EIP-712.
 #[inline]
 fn pad_address(addr: &WalletAddress) -> [u8; 32] {
-    let mut out = [0u8; 32];
-    out[12..32].copy_from_slice(&**addr);
-    out
+    match [0u8; 32] {
+        mut out => {
+            out[12..32].copy_from_slice(addr.as_ref());
+            out
+        }
+    }
 }
 
 /// Pure mathematical construction of the Approve Agent administrative hash.
-/// This is a "User-Signed" action using the administrative EIP-712 domain.
 #[inline]
 pub fn compute_approve_agent_hash(
     agent_address: &WalletAddress,
@@ -203,58 +227,117 @@ pub fn compute_approve_agent_hash(
     nonce: u64,
     network: Network,
 ) -> [u8; 32] {
-    // Domain Separator for administrative actions
-    // Name: "HyperliquidSignTransaction", Version: "1", ChainID: network.l1_chain_id()
-    let domain_type_hash = [
-        0x8b, 0x73, 0xc3, 0xc6, 0x9b, 0xa8, 0xac, 0x3d, 0x81, 0xba, 0xee, 0x65, 0xfa, 0x3d, 0xab,
-        0x8a, 0x56, 0x11, 0x1d, 0xda, 0x89, 0xa0, 0x4d, 0xb8, 0x24, 0x9d, 0x01, 0x93, 0x7a, 0xbc,
-        0x0b, 0x7a,
-    ];
-    let name_hash = hash_string("HyperliquidSignTransaction");
-    let version_hash = hash_string("1");
-    let chain_id_bytes = network.l1_chain_id().to_be_bytes();
-    let mut padded_chain_id = [0u8; 32];
-    padded_chain_id[24..32].copy_from_slice(&chain_id_bytes);
-    
-    let verifying_contract_bytes = [0u8; 32];
+    match ([0x8b, 0x73, 0xc3, 0xc6, 0x9b, 0xa8, 0xac, 0x3d, 0x81, 0xba, 0xee, 0x65, 0xfa, 0x3d, 0xab, 0x8a, 0x56, 0x11, 0x1d, 0xda, 0x89, 0xa0, 0x4d, 0xb8, 0x24, 0x9d, 0x01, 0x93, 0x7a, 0xbc, 0x0b, 0x7a],
+           [0xc2, 0x82, 0x0a, 0x91, 0x80, 0x58, 0x2e, 0x62, 0x4b, 0x58, 0x2a, 0x82, 0x81, 0xa2, 0x52, 0x56, 0x0d, 0x56, 0x12, 0x0e, 0x90, 0x85, 0x5b, 0x36, 0x22, 0x3e, 0xf6, 0x7a, 0x9a, 0x02, 0x86, 0x4e]) {
+        (domain_type_hash, approve_agent_type_hash) => match (hash_string("HyperliquidSignTransaction"), hash_string("1"), network.l1_chain_id().to_be_bytes(), [0u8; 32]) {
+            (name_hash, version_hash, chain_id_be, verifying_contract) => match [0u8; 32] {
+                mut padded_chain_id => {
+                    padded_chain_id[24..32].copy_from_slice(&chain_id_be);
+                    match Keccak256::new().chain_update(&domain_type_hash).chain_update(&name_hash).chain_update(&version_hash).chain_update(&padded_chain_id).chain_update(&verifying_contract).finalize() {
+                        domain_separator => match (hash_string(network.name()), pad_address(agent_address), hash_string(agent_name), [0u8; 32]) {
+                            (chain_name_hash, agent_addr_padded, agent_name_hash, mut nonce_bytes) => {
+                                nonce_bytes[24..32].copy_from_slice(&nonce.to_be_bytes());
+                                match Keccak256::new().chain_update(&approve_agent_type_hash).chain_update(&chain_name_hash).chain_update(&agent_addr_padded).chain_update(&agent_name_hash).chain_update(&nonce_bytes).finalize() {
+                                    message_hash => match Keccak256::new().chain_update(b"\x19\x01").chain_update(&domain_separator).chain_update(&message_hash).finalize() {
+                                        final_digest => final_digest.into()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
-    let domain_separator = Keccak256::new()
-        .chain_update(&domain_type_hash)
-        .chain_update(&name_hash)
-        .chain_update(&version_hash)
-        .chain_update(&padded_chain_id)
-        .chain_update(&verifying_contract_bytes)
-        .finalize();
+/// Derives a clean Ethereum wallet identity address from a Private Key without mut references.
+#[inline]
+pub fn private_key_to_address(private_key: &DerivedKey) -> Result<WalletAddress, WalletError> {
+    match SigningKey::from_slice(private_key.as_ref()) {
+        Ok(signing_key) => match signing_key.verifying_key().to_encoded_point(false).as_bytes() {
+            public_bytes => match public_bytes.get(1..65) {
+                Some(coordinates) => match Keccak256::digest(coordinates) {
+                    output_hash => match output_hash.get(12..32) {
+                        Some(addr_slice) => match addr_slice.try_into() {
+                            Ok(address_bytes) => Ok(WalletAddress::new(address_bytes)),
+                            Err(_) => Err(WalletError::CryptoFailure),
+                        },
+                        None => Err(WalletError::CryptoFailure),
+                    }
+                },
+                None => Err(WalletError::CryptoFailure),
+            }
+        },
+        Err(_) => Err(WalletError::CryptoFailure),
+    }
+}
 
-    // TypeHash: keccak256("HyperliquidTransaction:ApproveAgent(string hyperliquidChain,address agentAddress,string agentName,uint64 nonce)")
-    let approve_agent_type_hash = [
-        0xc2, 0x82, 0x0a, 0x91, 0x80, 0x58, 0x2e, 0x62, 0x4b, 0x58, 0x2a, 0x82, 0x81, 0xa2, 0x52,
-        0x56, 0x0d, 0x56, 0x12, 0x0e, 0x90, 0x85, 0x5b, 0x36, 0x22, 0x3e, 0xf6, 0x7a, 0x9a, 0x02,
-        0x86, 0x4e,
-    ];
+/// Pure mathematical construction of Hyperliquid EIP-712 hash configurations.
+#[inline]
+pub fn compute_eip712_hash(
+    action_hash: &[u8; 32],
+    nonce: u64,
+    vault_address: Option<&WalletAddress>,
+    network: Network,
+) -> [u8; 32] {
+    match ([0x8b, 0x73, 0xc3, 0xc6, 0x9b, 0xa8, 0xac, 0x3d, 0x81, 0xba, 0xee, 0x65, 0xfa, 0x3d, 0xab, 0x8a, 0x56, 0x11, 0x1d, 0xda, 0x89, 0xa0, 0x4d, 0xb8, 0x24, 0x9d, 0x01, 0x93, 0x7a, 0xbc, 0x0b, 0x7a],
+           [0x48, 0x79, 0x70, 0x65, 0x72, 0x6c, 0x69, 0x71, 0x75, 0x69, 0x64, 0x4d, 0x61, 0x69, 0x6e, 0x6e, 0x65, 0x74, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+           [0xc5, 0xd2, 0x46, 0x01, 0x86, 0xf7, 0x23, 0x3c, 0x92, 0x7e, 0x7d, 0xb2, 0xdc, 0xcc, 0x70, 0x3c, 0x0e, 0x50, 0x0b, 0x65, 0x3c, 0xa8, 0x22, 0x73, 0xb7, 0xbf, 0xad, 0x80, 0x45, 0xd8, 0x5a, 0x47]) {
+        (domain_type_hash, name_hash, version_hash) => match (match network {
+            Network::Mainnet => [0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x05, 0x39],
+            Network::Testnet => [0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x06, 0x6e, 0xee],
+        }, [0u8; 32]) {
+            (chain_id_bytes, verifying_contract) => match Keccak256::new().chain_update(&domain_type_hash).chain_update(&name_hash).chain_update(&version_hash).chain_update(&chain_id_bytes).chain_update(&verifying_contract).finalize() {
+                domain_separator => match [0u8; 32] {
+                    mut padded_nonce => {
+                        padded_nonce[24..32].copy_from_slice(&nonce.to_be_bytes());
+                        match match vault_address {
+                            Some(addr) => match [0u8; 32] {
+                                mut p => { p[12..32].copy_from_slice(addr.as_ref()); p }
+                            },
+                            None => [0u8; 32],
+                        } {
+                            padded_vault => match [0x4c, 0x20, 0x92, 0x31, 0xb8, 0x9a, 0x14, 0x6b, 0x79, 0x50, 0xb7, 0x7e, 0xee, 0xeb, 0x91, 0xbf, 0x78, 0x87, 0x2e, 0xae, 0x11, 0x1f, 0x28, 0x04, 0x77, 0x5a, 0x79, 0xfc, 0x95, 0xee, 0x5a, 0xa4] {
+                                message_type_hash => match Keccak256::new().chain_update(&message_type_hash).chain_update(action_hash).chain_update(&padded_nonce).chain_update(&padded_vault).finalize() {
+                                    message_hash => match Keccak256::new().chain_update(b"\x19\x01").chain_update(&domain_separator).chain_update(&message_hash).finalize() {
+                                        final_digest => final_digest.into()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
-    let chain_name_hash = hash_string(network.name());
-    let agent_addr_padded = pad_address(agent_address);
-    let agent_name_hash = hash_string(agent_name);
-    
-    let mut nonce_bytes = [0u8; 32];
-    nonce_bytes[24..32].copy_from_slice(&nonce.to_be_bytes());
-
-    let message_hash = Keccak256::new()
-        .chain_update(&approve_agent_type_hash)
-        .chain_update(&chain_name_hash)
-        .chain_update(&agent_addr_padded)
-        .chain_update(&agent_name_hash)
-        .chain_update(&nonce_bytes)
-        .finalize();
-
-    let final_digest = Keccak256::new()
-        .chain_update(b"\x19\x01")
-        .chain_update(&domain_separator)
-        .chain_update(&message_hash)
-        .finalize();
-
-    final_digest.into()
+/// Generates a valid L1 transaction signature without intermediate side effects.
+#[inline]
+pub fn sign_l1_action(
+    private_key: &DerivedKey,
+    action_hash: &[u8; 32],
+    nonce: u64,
+    network: Network,
+) -> Result<HexSignature, WalletError> {
+    match SigningKey::from_slice(private_key.as_ref()) {
+        Ok(signing_key) => match compute_eip712_hash(action_hash, nonce, None, network) {
+            message_digest => match signing_key.sign_prehash_recoverable(&message_digest) {
+                Ok((signature, recovery_id)) => match signature.to_bytes() {
+                    sig_bytes => match [0u8; 65] {
+                        mut payload => {
+                            payload[..64].copy_from_slice(&sig_bytes);
+                            payload[64] = recovery_id.to_byte();
+                            Ok(HexSignature::new(pure_hex_encode(&payload)))
+                        }
+                    }
+                },
+                Err(_) => Err(WalletError::CryptoFailure),
+            }
+        },
+        Err(_) => Err(WalletError::CryptoFailure),
+    }
 }
 
 /// Generates a valid User-Signed administrative signature (e.g. Approve Agent).
@@ -266,282 +349,23 @@ pub fn sign_user_signed_action(
     nonce: u64,
     network: Network,
 ) -> Result<HexSignature, WalletError> {
-    let signing_key =
-        SigningKey::from_slice(&**private_key).map_err(|_| WalletError::CryptoFailure)?;
-    let message_digest = compute_approve_agent_hash(agent_address, agent_name, nonce, network);
-
-    let (signature, recovery_id) = signing_key
-        .sign_prehash_recoverable(&message_digest)
-        .map_err(|_| WalletError::CryptoFailure)?;
-
-    let sig_bytes = signature.to_bytes();
-    let mut payload = [0u8; 65];
-    payload[..64].copy_from_slice(&sig_bytes);
-    payload[64] = recovery_id.to_byte();
-
-    Ok(HexSignature::new(pure_hex_encode(&payload)))
-}
-
-/// Derives a clean Ethereum wallet identity address from a Private Key without mut references.
-#[inline]
-pub fn private_key_to_address(private_key: &DerivedKey) -> Result<WalletAddress, WalletError> {
-    let signing_key =
-        SigningKey::from_slice(&**private_key).map_err(|_| WalletError::CryptoFailure)?;
-    let public_point = signing_key.verifying_key().to_encoded_point(false);
-    let public_bytes = public_point.as_bytes();
-
-    // Validate uncompressed format identifier (0x04) using structural matching
-    let coordinates = match public_bytes.first() {
-        Some(&0x04) => Ok(public_bytes.get(1..65)),
-        _ => Err(WalletError::CryptoFailure),
-    }?
-    .ok_or(WalletError::CryptoFailure)?;
-
-    let output_hash = Keccak256::digest(coordinates);
-    let address_bytes: [u8; 20] = output_hash
-        .get(12..32)
-        .and_then(|s| s.try_into().ok())
-        .ok_or(WalletError::CryptoFailure)?;
-
-    Ok(WalletAddress::new(address_bytes))
-}
-
-/// Pure mathematical construction of Hyperliquid EIP-712 hash configurations.
-#[inline]
-pub fn compute_eip712_hash(
-    action_hash: &[u8; 32],
-    nonce: u64,
-    vault_address: Option<&WalletAddress>,
-    network: Network,
-) -> [u8; 32] {
-    // ... (rest of the function remains the same, just showing the boundary)
-    // Standard Hyperliquid Mainnet Domain Separator Hashes
-    let domain_type_hash = [
-        0x8b, 0x73, 0xc3, 0xc6, 0x9b, 0xa8, 0xac, 0x3d, 0x81, 0xba, 0xee, 0x65, 0xfa, 0x3d, 0xab,
-        0x8a, 0x56, 0x11, 0x1d, 0xda, 0x89, 0xa0, 0x4d, 0xb8, 0x24, 0x9d, 0x01, 0x93, 0x7a, 0xbc,
-        0x0b, 0x7a,
-    ];
-    let name_hash = [
-        0x48, 0x79, 0x70, 0x65, 0x72, 0x6c, 0x69, 0x71, 0x75, 0x69, 0x64, 0x4d, 0x61, 0x69, 0x6e,
-        0x6e, 0x65, 0x74, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00,
-    ];
-    let version_hash = [
-        0xc5, 0xd2, 0x46, 0x01, 0x86, 0xf7, 0x23, 0x3c, 0x92, 0x7e, 0x7d, 0xb2, 0xdc, 0xcc, 0x70,
-        0x3c, 0x0e, 0x50, 0x0b, 0x65, 0x3c, 0xa8, 0x22, 0x73, 0xb7, 0xbf, 0xad, 0x80, 0x45, 0xd8,
-        0x5a, 0x47,
-    ];
-
-    // Nonce padding alignment
-    let nonce_bytes = nonce.to_be_bytes();
-    let padded_nonce = [
-        0u8,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        nonce_bytes[0],
-        nonce_bytes[1],
-        nonce_bytes[2],
-        nonce_bytes[3],
-        nonce_bytes[4],
-        nonce_bytes[5],
-        nonce_bytes[6],
-        nonce_bytes[7],
-    ];
-
-    // Vault address formatting using pure pattern matches
-    let padded_vault = match vault_address {
-        Some(addr) => [
-            0u8,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            addr[0],
-            addr[1],
-            addr[2],
-            addr[3],
-            addr[4],
-            addr[5],
-            addr[6],
-            addr[7],
-            addr[8],
-            addr[9],
-            addr[10],
-            addr[11],
-            addr[12],
-            addr[13],
-            addr[14],
-            addr[15],
-            addr[16],
-            addr[17],
-            addr[18],
-            addr[19],
-        ],
-        None => [0u8; 32],
-    };
-
-    let chain_id_bytes = match network {
-        Network::Mainnet => [
-            0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            0x05, 0x39, // 1337
-        ],
-        Network::Testnet => [
-            0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x06,
-            0x6e, 0xee, // 421614
-        ],
-    };
-
-    let verifying_contract_bytes = [0u8; 32];
-
-    // Compute Domain Separator via expression composition
-    let domain_separator = Keccak256::new()
-        .chain_update(&domain_type_hash)
-        .chain_update(&name_hash)
-        .chain_update(&version_hash)
-        .chain_update(&chain_id_bytes)
-        .chain_update(&verifying_contract_bytes)
-        .finalize();
-
-    // Struct Typehash: keccak256("Agent(bytes32 source,uint64 nonce,address vaultAddress)")
-    let message_type_hash = [
-        0x4c, 0x20, 0x92, 0x31, 0xb8, 0x9a, 0x14, 0x6b, 0x79, 0x50, 0xb7, 0x7e, 0xee, 0xeb, 0x91,
-        0xbf, 0x78, 0x87, 0x2e, 0xae, 0x11, 0x1f, 0x28, 0x04, 0x77, 0x5a, 0x79, 0xfc, 0x95, 0xee,
-        0x5a, 0xa4,
-    ];
-
-    let message_hash = Keccak256::new()
-        .chain_update(&message_type_hash)
-        .chain_update(action_hash)
-        .chain_update(&padded_nonce)
-        .chain_update(&padded_vault)
-        .finalize();
-
-    let final_digest = Keccak256::new()
-        .chain_update(b"\x19\x01")
-        .chain_update(&domain_separator)
-        .chain_update(&message_hash)
-        .finalize();
-
-    final_digest.into()
-}
-
-/// Generates a valid L1 transaction signature without intermediate side effects.
-#[inline]
-pub fn sign_l1_action(
-    private_key: &DerivedKey,
-    action_hash: &[u8; 32],
-    nonce: u64,
-    network: Network,
-) -> Result<HexSignature, WalletError> {
-    let signing_key =
-        SigningKey::from_slice(&**private_key).map_err(|_| WalletError::CryptoFailure)?;
-    let message_digest = compute_eip712_hash(action_hash, nonce, None, network);
-
-    let (signature, recovery_id) = signing_key
-        .sign_prehash_recoverable(&message_digest)
-        .map_err(|_| WalletError::CryptoFailure)?;
-
-    let sig_bytes = signature.to_bytes();
-    let rec_byte = recovery_id.to_byte();
-
-    let payload_bytes = [
-        sig_bytes[0],
-        sig_bytes[1],
-        sig_bytes[2],
-        sig_bytes[3],
-        sig_bytes[4],
-        sig_bytes[5],
-        sig_bytes[6],
-        sig_bytes[7],
-        sig_bytes[8],
-        sig_bytes[9],
-        sig_bytes[10],
-        sig_bytes[11],
-        sig_bytes[12],
-        sig_bytes[13],
-        sig_bytes[14],
-        sig_bytes[15],
-        sig_bytes[16],
-        sig_bytes[17],
-        sig_bytes[18],
-        sig_bytes[19],
-        sig_bytes[20],
-        sig_bytes[21],
-        sig_bytes[22],
-        sig_bytes[23],
-        sig_bytes[24],
-        sig_bytes[25],
-        sig_bytes[26],
-        sig_bytes[27],
-        sig_bytes[28],
-        sig_bytes[29],
-        sig_bytes[30],
-        sig_bytes[31],
-        sig_bytes[32],
-        sig_bytes[33],
-        sig_bytes[34],
-        sig_bytes[35],
-        sig_bytes[36],
-        sig_bytes[37],
-        sig_bytes[38],
-        sig_bytes[39],
-        sig_bytes[40],
-        sig_bytes[41],
-        sig_bytes[42],
-        sig_bytes[43],
-        sig_bytes[44],
-        sig_bytes[45],
-        sig_bytes[46],
-        sig_bytes[47],
-        sig_bytes[48],
-        sig_bytes[49],
-        sig_bytes[50],
-        sig_bytes[51],
-        sig_bytes[52],
-        sig_bytes[53],
-        sig_bytes[54],
-        sig_bytes[55],
-        sig_bytes[56],
-        sig_bytes[57],
-        sig_bytes[58],
-        sig_bytes[59],
-        sig_bytes[60],
-        sig_bytes[61],
-        sig_bytes[62],
-        sig_bytes[63],
-        rec_byte,
-    ];
-
-    let hex_str = pure_hex_encode(&payload_bytes);
-    Ok(HexSignature::new(hex_str))
+    match SigningKey::from_slice(private_key.as_ref()) {
+        Ok(signing_key) => match compute_approve_agent_hash(agent_address, agent_name, nonce, network) {
+            message_digest => match signing_key.sign_prehash_recoverable(&message_digest) {
+                Ok((signature, recovery_id)) => match signature.to_bytes() {
+                    sig_bytes => match [0u8; 65] {
+                        mut payload => {
+                            payload[..64].copy_from_slice(&sig_bytes);
+                            payload[64] = recovery_id.to_byte();
+                            Ok(HexSignature::new(pure_hex_encode(&payload)))
+                        }
+                    }
+                },
+                Err(_) => Err(WalletError::CryptoFailure),
+            }
+        },
+        Err(_) => Err(WalletError::CryptoFailure),
+    }
 }
 
 // =========================================================================

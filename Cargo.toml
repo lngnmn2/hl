@@ -19,6 +19,7 @@ sha2 = "0.10"
 hmac = "0.12"
 pbkdf2 = { version = "0.12", features = ["simple"] }
 subtle = "2.5"
+hex = "0.4"
 
 [lints.rust]
 unsafe_code = "deny"
