@@ -8,6 +8,8 @@ use std::rc::Rc;
 /// Closed ADT for all incoming instructions within the client runtime domain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WalletCommand {
+    /// Generates a new random wallet with a mnemonic phrase.
+    Create,
     /// Bootstraps the application state with a private key.
     Initialize(DerivedKey),
     /// Restores the wallet from a mnemonic seed phrase.
@@ -35,6 +37,11 @@ pub enum WalletCommand {
 /// Closed ADT for outbound side-effect notifications emitted by the engine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WalletEffect {
+    /// Emitted when a new mnemonic is generated.
+    MnemonicGenerated {
+        /// The generated mnemonic phrase.
+        mnemonic: MnemonicString,
+    },
     /// Emitted upon loading private key identity parameters.
     IdentityEstablished {
         /// Verified Ethereum address.
@@ -44,6 +51,13 @@ pub enum WalletEffect {
     ActionSigned {
         /// Verifiable hex signature payload.
         signature: HexSignature,
+    },
+    /// Emitted when sensitive data is exported for storage.
+    DataExported {
+        /// Type of data being exported (e.g. "mnemonic", "private-key")
+        kind: Rc<str>,
+        /// The raw string payload to be persisted.
+        payload: Rc<str>,
     },
     /// Emitted upon successful agent authorization.
     AgentAuthorized {

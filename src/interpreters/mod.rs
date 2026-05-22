@@ -3,3 +3,4 @@
 
 pub mod wallet_core;
 pub mod hyperliquid_adapter;
+pub mod gpg_adapter;

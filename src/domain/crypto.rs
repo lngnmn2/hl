@@ -17,11 +17,18 @@ use std::ops::Add;
 /// Ports the standard BIP-39 algorithm: HMAC-SHA512 with 2048 iterations.
 #[inline]
 pub fn mnemonic_to_seed(mnemonic: &MnemonicString, passphrase: &str) -> Seed512 {
-    // We encapsulate the necessary mutation within the smart constructor pattern.
     match [0u8; 64] {
-        mut seed => match format!("mnemonic{}", passphrase) {
-            salt => match pbkdf2::<Hmac<Sha512>>(mnemonic.as_bytes(), salt.as_bytes(), 2048, &mut seed) {
-                _ => Seed512::new(seed)
+        mut seed => match [0u8; 256] {
+            mut salt => match passphrase.as_bytes() {
+                pb => match (b"mnemonic", pb.len()) {
+                    (prefix, pl) => match salt[..8].copy_from_slice(prefix) {
+                        _ => match salt[8..8+pl].copy_from_slice(pb) {
+                            _ => match pbkdf2::<Hmac<Sha512>>(mnemonic.as_ref().as_bytes(), &salt[..8+pl], 2048, &mut seed) {
+                                _ => Seed512::new(seed)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -41,10 +48,10 @@ fn derive_master_node(seed: &Seed512) -> Result<HdNode, WalletError> {
         Ok(mut mac) => match mac.update(seed.as_ref()) {
             _ => match mac.finalize().into_bytes() {
                 res => match ([0u8; 32], [0u8; 32]) {
-                    (mut key, mut cc) => {
-                        key.copy_from_slice(&res[..32]);
-                        cc.copy_from_slice(&res[32..]);
-                        Ok(HdNode { key, chain_code: cc })
+                    (mut key, mut cc) => match key.copy_from_slice(&res[..32]) {
+                        _ => match cc.copy_from_slice(&res[32..]) {
+                            _ => Ok(HdNode { key, chain_code: cc })
+                        }
                     }
                 }
             }
@@ -73,18 +80,19 @@ fn add_scalars(k1: &[u8; 32], k2: &[u8; 32]) -> Result<[u8; 32], WalletError> {
 #[inline]
 fn derive_hardened_child(parent: HdNode, index: u32) -> Result<HdNode, WalletError> {
     match Hmac::<Sha512>::new_from_slice(&parent.chain_code) {
-        Ok(mut mac) => {
-            mac.update(&[0x00]);
-            mac.update(&parent.key);
-            mac.update(&(index | 0x8000_0000).to_be_bytes());
-            match mac.finalize().into_bytes() {
-                res => match ([0u8; 32], [0u8; 32]) {
-                    (mut il, mut cc) => {
-                        il.copy_from_slice(&res[..32]);
-                        cc.copy_from_slice(&res[32..]);
-                        match add_scalars(&il, &parent.key) {
-                            Ok(key) => Ok(HdNode { key, chain_code: cc }),
-                            Err(e) => Err(e),
+        Ok(mut mac) => match mac.update(&[0x00]) {
+            _ => match mac.update(&parent.key) {
+                _ => match mac.update(&(index | 0x8000_0000).to_be_bytes()) {
+                    _ => match mac.finalize().into_bytes() {
+                        res => match ([0u8; 32], [0u8; 32]) {
+                            (mut il, mut cc) => match il.copy_from_slice(&res[..32]) {
+                                _ => match cc.copy_from_slice(&res[32..]) {
+                                    _ => match add_scalars(&il, &parent.key) {
+                                        Ok(key) => Ok(HdNode { key, chain_code: cc }),
+                                        Err(e) => Err(e),
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -98,19 +106,19 @@ fn derive_hardened_child(parent: HdNode, index: u32) -> Result<HdNode, WalletErr
 #[inline]
 fn derive_normal_child(parent: HdNode, index: u32) -> Result<HdNode, WalletError> {
     match SigningKey::from_slice(&parent.key) {
-        Ok(sk) => match sk.verifying_key().to_encoded_point(true) {
+        Ok(sk) => match sk.verifying_key().to_encoded_point(true).as_bytes() {
             pk => match Hmac::<Sha512>::new_from_slice(&parent.chain_code) {
-                Ok(mut mac) => {
-                    mac.update(pk.as_bytes());
-                    mac.update(&index.to_be_bytes());
-                    match mac.finalize().into_bytes() {
-                        res => match ([0u8; 32], [0u8; 32]) {
-                            (mut il, mut cc) => {
-                                il.copy_from_slice(&res[..32]);
-                                cc.copy_from_slice(&res[32..]);
-                                match add_scalars(&il, &parent.key) {
-                                    Ok(key) => Ok(HdNode { key, chain_code: cc }),
-                                    Err(e) => Err(e),
+                Ok(mut mac) => match mac.update(pk) {
+                    _ => match mac.update(&index.to_be_bytes()) {
+                        _ => match mac.finalize().into_bytes() {
+                            res => match ([0u8; 32], [0u8; 32]) {
+                                (mut il, mut cc) => match il.copy_from_slice(&res[..32]) {
+                                    _ => match cc.copy_from_slice(&res[32..]) {
+                                        _ => match add_scalars(&il, &parent.key) {
+                                            Ok(key) => Ok(HdNode { key, chain_code: cc }),
+                                            Err(e) => Err(e),
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -160,7 +168,6 @@ pub fn pure_hex_encode(bytes: &[u8]) -> Rc<str> {
 }
 
 /// Pure functional transformer for Hyperliquid-compliant price strings.
-/// Strips trailing zeros and removes trailing decimal points to ensure hash bit-perfection.
 #[inline]
 pub fn normalize_price(price: &str) -> Rc<str> {
     match price.contains('.') {
@@ -173,7 +180,6 @@ pub fn normalize_price(price: &str) -> Rc<str> {
 }
 
 /// Pure functional transformer for Hyperliquid-specific numerical scaling.
-/// Enforces a maximum precision of 8 decimal places and scales to uint64.
 #[inline]
 pub fn scale_to_precision(value: &str) -> Result<u64, WalletError> {
     match value.split('.').collect::<Vec<&str>>().as_slice() {
@@ -181,11 +187,11 @@ pub fn scale_to_precision(value: &str) -> Result<u64, WalletError> {
             Ok(val) => val.checked_mul(100_000_000).ok_or(WalletError::CryptoFailure),
             Err(_) => Err(WalletError::CryptoFailure),
         },
-        [integer, fraction] => match fraction.len() > 8 {
-            true => Err(WalletError::CryptoFailure),
-            false => match (integer.parse::<u64>(), format!("{:0<8}", fraction).parse::<u64>()) {
-                (Ok(i), Ok(f)) => match i.checked_mul(100_000_000) {
-                    Some(si) => si.checked_add(f).ok_or(WalletError::CryptoFailure),
+        [integer, fraction] => match fraction.len() {
+            l if l > 8 => Err(WalletError::CryptoFailure),
+            l => match (integer.parse::<u64>(), fraction.parse::<u64>(), 10u64.pow(8 - l as u32)) {
+                (Ok(i), Ok(f), m) => match i.checked_mul(100_000_000) {
+                    Some(si) => si.checked_add(f * m).ok_or(WalletError::CryptoFailure),
                     None => Err(WalletError::CryptoFailure),
                 },
                 _ => Err(WalletError::CryptoFailure),
@@ -195,14 +201,27 @@ pub fn scale_to_precision(value: &str) -> Result<u64, WalletError> {
     }
 }
 
+use bip39::Mnemonic;
+
+/// Pure functional transformer for generating a new BIP-39 mnemonic.
+/// Wraps the external side-effect of entropy generation in a clean result type.
+#[inline]
+pub fn generate_mnemonic() -> Result<MnemonicString, WalletError> {
+    match Mnemonic::generate(12) {
+        Ok(m) => match Rc::from(m.words().collect::<Vec<&str>>().join(" ")) {
+            phrase => MnemonicString::try_new(phrase)
+        },
+        Err(_) => Err(WalletError::CryptoFailure),
+    }
+}
+
 /// Helper to hash a string for EIP-712 (keccak256 of utf8 bytes).
 #[inline]
 fn hash_string(s: &str) -> [u8; 32] {
     match Keccak256::digest(s.as_bytes()) {
         res => match [0u8; 32] {
-            mut out => {
-                out.copy_from_slice(&res);
-                out
+            mut out => match out.copy_from_slice(&res) {
+                _ => out
             }
         }
     }
@@ -212,9 +231,8 @@ fn hash_string(s: &str) -> [u8; 32] {
 #[inline]
 fn pad_address(addr: &WalletAddress) -> [u8; 32] {
     match [0u8; 32] {
-        mut out => {
-            out[12..32].copy_from_slice(addr.as_ref());
-            out
+        mut out => match out[12..32].copy_from_slice(addr.as_ref()) {
+            _ => out
         }
     }
 }
@@ -231,13 +249,11 @@ pub fn compute_approve_agent_hash(
            [0xc2, 0x82, 0x0a, 0x91, 0x80, 0x58, 0x2e, 0x62, 0x4b, 0x58, 0x2a, 0x82, 0x81, 0xa2, 0x52, 0x56, 0x0d, 0x56, 0x12, 0x0e, 0x90, 0x85, 0x5b, 0x36, 0x22, 0x3e, 0xf6, 0x7a, 0x9a, 0x02, 0x86, 0x4e]) {
         (domain_type_hash, approve_agent_type_hash) => match (hash_string("HyperliquidSignTransaction"), hash_string("1"), network.l1_chain_id().to_be_bytes(), [0u8; 32]) {
             (name_hash, version_hash, chain_id_be, verifying_contract) => match [0u8; 32] {
-                mut padded_chain_id => {
-                    padded_chain_id[24..32].copy_from_slice(&chain_id_be);
-                    match Keccak256::new().chain_update(&domain_type_hash).chain_update(&name_hash).chain_update(&version_hash).chain_update(&padded_chain_id).chain_update(&verifying_contract).finalize() {
+                mut padded_chain_id => match padded_chain_id[24..32].copy_from_slice(&chain_id_be) {
+                    _ => match Keccak256::new().chain_update(&domain_type_hash).chain_update(&name_hash).chain_update(&version_hash).chain_update(&padded_chain_id).chain_update(&verifying_contract).finalize() {
                         domain_separator => match (hash_string(network.name()), pad_address(agent_address), hash_string(agent_name), [0u8; 32]) {
-                            (chain_name_hash, agent_addr_padded, agent_name_hash, mut nonce_bytes) => {
-                                nonce_bytes[24..32].copy_from_slice(&nonce.to_be_bytes());
-                                match Keccak256::new().chain_update(&approve_agent_type_hash).chain_update(&chain_name_hash).chain_update(&agent_addr_padded).chain_update(&agent_name_hash).chain_update(&nonce_bytes).finalize() {
+                            (chain_name_hash, agent_addr_padded, agent_name_hash, mut nonce_bytes) => match nonce_bytes[24..32].copy_from_slice(&nonce.to_be_bytes()) {
+                                _ => match Keccak256::new().chain_update(&approve_agent_type_hash).chain_update(&chain_name_hash).chain_update(&agent_addr_padded).chain_update(&agent_name_hash).chain_update(&nonce_bytes).finalize() {
                                     message_hash => match Keccak256::new().chain_update(b"\x19\x01").chain_update(&domain_separator).chain_update(&message_hash).finalize() {
                                         final_digest => final_digest.into()
                                     }
@@ -290,11 +306,10 @@ pub fn compute_eip712_hash(
         }, [0u8; 32]) {
             (chain_id_bytes, verifying_contract) => match Keccak256::new().chain_update(&domain_type_hash).chain_update(&name_hash).chain_update(&version_hash).chain_update(&chain_id_bytes).chain_update(&verifying_contract).finalize() {
                 domain_separator => match [0u8; 32] {
-                    mut padded_nonce => {
-                        padded_nonce[24..32].copy_from_slice(&nonce.to_be_bytes());
-                        match match vault_address {
+                    mut padded_nonce => match padded_nonce[24..32].copy_from_slice(&nonce.to_be_bytes()) {
+                        _ => match match vault_address {
                             Some(addr) => match [0u8; 32] {
-                                mut p => { p[12..32].copy_from_slice(addr.as_ref()); p }
+                                mut p => match p[12..32].copy_from_slice(addr.as_ref()) { _ => p }
                             },
                             None => [0u8; 32],
                         } {
@@ -325,12 +340,18 @@ pub fn sign_l1_action(
         Ok(signing_key) => match compute_eip712_hash(action_hash, nonce, None, network) {
             message_digest => match signing_key.sign_prehash_recoverable(&message_digest) {
                 Ok((signature, recovery_id)) => match signature.to_bytes() {
-                    sig_bytes => match [0u8; 65] {
-                        mut payload => {
-                            payload[..64].copy_from_slice(&sig_bytes);
-                            payload[64] = recovery_id.to_byte();
-                            Ok(HexSignature::new(pure_hex_encode(&payload)))
-                        }
+                    sig_bytes => match pure_hex_encode(&[
+                        sig_bytes[0], sig_bytes[1], sig_bytes[2], sig_bytes[3], sig_bytes[4], sig_bytes[5], sig_bytes[6], sig_bytes[7],
+                        sig_bytes[8], sig_bytes[9], sig_bytes[10], sig_bytes[11], sig_bytes[12], sig_bytes[13], sig_bytes[14], sig_bytes[15],
+                        sig_bytes[16], sig_bytes[17], sig_bytes[18], sig_bytes[19], sig_bytes[20], sig_bytes[21], sig_bytes[22], sig_bytes[23],
+                        sig_bytes[24], sig_bytes[25], sig_bytes[26], sig_bytes[27], sig_bytes[28], sig_bytes[29], sig_bytes[30], sig_bytes[31],
+                        sig_bytes[32], sig_bytes[33], sig_bytes[34], sig_bytes[35], sig_bytes[36], sig_bytes[37], sig_bytes[38], sig_bytes[39],
+                        sig_bytes[40], sig_bytes[41], sig_bytes[42], sig_bytes[43], sig_bytes[44], sig_bytes[45], sig_bytes[46], sig_bytes[47],
+                        sig_bytes[48], sig_bytes[49], sig_bytes[50], sig_bytes[51], sig_bytes[52], sig_bytes[53], sig_bytes[54], sig_bytes[55],
+                        sig_bytes[56], sig_bytes[57], sig_bytes[58], sig_bytes[59], sig_bytes[60], sig_bytes[61], sig_bytes[62], sig_bytes[63],
+                        recovery_id.to_byte()
+                    ]) {
+                        hex_str => Ok(HexSignature::new(hex_str))
                     }
                 },
                 Err(_) => Err(WalletError::CryptoFailure),
@@ -353,12 +374,18 @@ pub fn sign_user_signed_action(
         Ok(signing_key) => match compute_approve_agent_hash(agent_address, agent_name, nonce, network) {
             message_digest => match signing_key.sign_prehash_recoverable(&message_digest) {
                 Ok((signature, recovery_id)) => match signature.to_bytes() {
-                    sig_bytes => match [0u8; 65] {
-                        mut payload => {
-                            payload[..64].copy_from_slice(&sig_bytes);
-                            payload[64] = recovery_id.to_byte();
-                            Ok(HexSignature::new(pure_hex_encode(&payload)))
-                        }
+                    sig_bytes => match pure_hex_encode(&[
+                        sig_bytes[0], sig_bytes[1], sig_bytes[2], sig_bytes[3], sig_bytes[4], sig_bytes[5], sig_bytes[6], sig_bytes[7],
+                        sig_bytes[8], sig_bytes[9], sig_bytes[10], sig_bytes[11], sig_bytes[12], sig_bytes[13], sig_bytes[14], sig_bytes[15],
+                        sig_bytes[16], sig_bytes[17], sig_bytes[18], sig_bytes[19], sig_bytes[20], sig_bytes[21], sig_bytes[22], sig_bytes[23],
+                        sig_bytes[24], sig_bytes[25], sig_bytes[26], sig_bytes[27], sig_bytes[28], sig_bytes[29], sig_bytes[30], sig_bytes[31],
+                        sig_bytes[32], sig_bytes[33], sig_bytes[34], sig_bytes[35], sig_bytes[36], sig_bytes[37], sig_bytes[38], sig_bytes[39],
+                        sig_bytes[40], sig_bytes[41], sig_bytes[42], sig_bytes[43], sig_bytes[44], sig_bytes[45], sig_bytes[46], sig_bytes[47],
+                        sig_bytes[48], sig_bytes[49], sig_bytes[50], sig_bytes[51], sig_bytes[52], sig_bytes[53], sig_bytes[54], sig_bytes[55],
+                        sig_bytes[56], sig_bytes[57], sig_bytes[58], sig_bytes[59], sig_bytes[60], sig_bytes[61], sig_bytes[62], sig_bytes[63],
+                        recovery_id.to_byte()
+                    ]) {
+                        hex_str => Ok(HexSignature::new(hex_str))
                     }
                 },
                 Err(_) => Err(WalletError::CryptoFailure),
@@ -388,6 +415,36 @@ mod tests {
         let key = DerivedKey::new(raw);
         let address = private_key_to_address(&key)?;
         assert_eq!(address.len(), 20);
+        Ok(())
+    }
+
+    #[test]
+    fn mnemonic_generation_must_produce_valid_phrases() -> Result<(), WalletError> {
+        let mnemonic = generate_mnemonic()?;
+        assert_eq!(mnemonic.split_whitespace().count(), 12);
+        Ok(())
+    }
+
+    /// Proof of Determinism: Creating a wallet and restoring it from the same mnemonic
+    /// must result in identical cryptographic identities.
+    #[test]
+    fn wallet_creation_restoration_equivalence_proof() -> Result<(), WalletError> {
+        // 1. Create a fresh wallet
+        let m1 = generate_mnemonic()?;
+        let seed1 = mnemonic_to_seed(&m1, "");
+        let key1 = derive_hd_path_recursively(&seed1)?;
+        let addr1 = private_key_to_address(&key1)?;
+
+        // 2. Restore from the same mnemonic string
+        let m2 = MnemonicString::try_new(Rc::from(&*m1))?;
+        let seed2 = mnemonic_to_seed(&m2, "");
+        let key2 = derive_hd_path_recursively(&seed2)?;
+        let addr2 = private_key_to_address(&key2)?;
+
+        // 3. Assert total structural identity
+        assert_eq!(key1, key2, "Private key mismatch in restoration proof");
+        assert_eq!(addr1, addr2, "Address mismatch in restoration proof");
+        
         Ok(())
     }
 }
@@ -517,12 +574,19 @@ mod verification_tests {
             .sign_prehash_recoverable(&digest)
             .map_err(|_| WalletError::CryptoFailure)?;
 
-        let mut sig_bytes = [0u8; 65];
-        sig_bytes[..64].copy_from_slice(&signature.to_bytes());
-        sig_bytes[64] = recovery_id.to_byte();
-
+        let sig_bytes = signature.to_bytes();
         assert_eq!(
-            &*pure_hex_encode(&sig_bytes),
+            &*pure_hex_encode(&[
+                sig_bytes[0], sig_bytes[1], sig_bytes[2], sig_bytes[3], sig_bytes[4], sig_bytes[5], sig_bytes[6], sig_bytes[7],
+                sig_bytes[8], sig_bytes[9], sig_bytes[10], sig_bytes[11], sig_bytes[12], sig_bytes[13], sig_bytes[14], sig_bytes[15],
+                sig_bytes[16], sig_bytes[17], sig_bytes[18], sig_bytes[19], sig_bytes[20], sig_bytes[21], sig_bytes[22], sig_bytes[23],
+                sig_bytes[24], sig_bytes[25], sig_bytes[26], sig_bytes[27], sig_bytes[28], sig_bytes[29], sig_bytes[30], sig_bytes[31],
+                sig_bytes[32], sig_bytes[33], sig_bytes[34], sig_bytes[35], sig_bytes[36], sig_bytes[37], sig_bytes[38], sig_bytes[39],
+                sig_bytes[40], sig_bytes[41], sig_bytes[42], sig_bytes[43], sig_bytes[44], sig_bytes[45], sig_bytes[46], sig_bytes[47],
+                sig_bytes[48], sig_bytes[49], sig_bytes[50], sig_bytes[51], sig_bytes[52], sig_bytes[53], sig_bytes[54], sig_bytes[55],
+                sig_bytes[56], sig_bytes[57], sig_bytes[58], sig_bytes[59], sig_bytes[60], sig_bytes[61], sig_bytes[62], sig_bytes[63],
+                recovery_id.to_byte()
+            ]),
             "a461f509887bd19e312c0c58467ce8ff8e300d3c1a90b608a760c5b80318eaf15fe57c96f9175d6cd4daad4663763baa7e78836e067d0163e9a2ccf2ff753f5b00"
         );
         Ok(())
