@@ -8,6 +8,7 @@ use flash35::domain::state::{WalletCommand, WalletState, WalletEffect};
 use flash35::domain::types::{Network, WalletError};
 use flash35::interpreters::wallet_core::{DeterministicEngine, Transition};
 use flash35::interpreters::hyperliquid_adapter::HyperliquidClient;
+use flash35::interpreters::gpg_adapter::GpgAdapter;
 use std::io::{self, Write};
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -20,8 +21,6 @@ struct Args {
     testnet: bool,
 }
 
-use flash35::interpreters::gpg_adapter::GpgAdapter;
-
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
@@ -30,7 +29,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     
     println!("--- Hyperliquid Trading Assistant REPL ---");
     println!("Network: {:?}", network);
-    println!("Commands: help, create, restore <mnemonic>, load, balance, authorize <agent_mnemonic>, exit");
+    println!("Commands: help, create, restore <mnemonic>, load, balance, meta, ping, authorize <agent_mnemonic>, exit");
 
     let mut current_state = WalletState::Uninitialized;
 
@@ -121,6 +120,23 @@ async fn process_command(
             }
             Ok(Transition { next_state: Rc::new(state.clone()), effects: Rc::from([]) })
         }
+        ["ping"] => {
+            println!("Pinging {}...", network.name());
+            let _ = hl_client.get_meta().await?;
+            println!("Pong! Network is reachable.");
+            Ok(Transition { next_state: Rc::new(state.clone()), effects: Rc::from([]) })
+        }
+        ["meta"] => {
+            println!("Fetching Metadata for {}...", network.name());
+            let meta = hl_client.get_meta().await?;
+            if let Some(universe) = meta.get("universe") {
+                println!("Connected. Universe contains {} assets.", universe.as_array().map_or(0, |a| a.len()));
+                if let Some(first) = universe.get(0) {
+                    println!("First asset: {}", first.get("name").and_then(|v| v.as_str()).unwrap_or("unknown"));
+                }
+            }
+            Ok(Transition { next_state: Rc::new(state.clone()), effects: Rc::from([]) })
+        }
         ["authorize", agent_mnemonic_parts @ ..] => {
             let phrase = agent_mnemonic_parts.join(" ");
             let mnemonic = flash35::domain::types::MnemonicString::try_new(Rc::from(phrase))?;
@@ -132,12 +148,14 @@ async fn process_command(
         }
         ["help"] => {
             println!("Available commands:");
-            println!("  create                   - Generate a new wallet and save to GPG");
-            println!("  restore <12/24 words>    - Restore wallet from mnemonic and save to GPG");
-            println!("  load                     - Load private key from private-key.txt.gpg");
-            println!("  balance                  - Fetch user balance/state from network");
+            println!("  create                     - Generate a new wallet and save to GPG");
+            println!("  restore <12/24 words>      - Restore wallet from mnemonic and save to GPG");
+            println!("  load                       - Load private key from private-key.txt.gpg");
+            println!("  balance                    - Fetch user balance/state from network");
+            println!("  meta                       - Fetch exchange metadata");
+            println!("  ping                       - Verify network reachability");
             println!("  authorize <agent_mnemonic> - Authorize an agent key for trading");
-            println!("  exit                     - Exit the REPL");
+            println!("  exit                       - Exit the REPL");
             Ok(Transition { next_state: Rc::new(state.clone()), effects: Rc::from([]) })
         }
         _ => {
