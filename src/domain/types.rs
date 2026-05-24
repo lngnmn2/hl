@@ -47,6 +47,7 @@ pub enum Network {
 
 impl Network {
     /// Returns the L1 Chain ID (for trading).
+    #[inline]
     pub const fn l1_chain_id(&self) -> u64 {
         match self {
             Network::Mainnet => 1337,
@@ -55,6 +56,7 @@ impl Network {
     }
 
     /// Returns the name string used in EIP-712 messages.
+    #[inline]
     pub const fn name(&self) -> &'static str {
         match self {
             Network::Mainnet => "Mainnet",

@@ -182,12 +182,12 @@ pub fn normalize_price(price: &str) -> Rc<str> {
 /// Pure functional transformer for Hyperliquid-specific numerical scaling.
 #[inline]
 pub fn scale_to_precision(value: &str) -> Result<u64, WalletError> {
-    match value.split('.').collect::<Vec<&str>>().as_slice() {
-        [integer] => match integer.parse::<u64>() {
+    match value.split_once('.') {
+        None => match value.parse::<u64>() {
             Ok(val) => val.checked_mul(100_000_000).ok_or(WalletError::CryptoFailure),
             Err(_) => Err(WalletError::CryptoFailure),
         },
-        [integer, fraction] => match fraction.len() {
+        Some((integer, fraction)) => match fraction.len() {
             l if l > 8 => Err(WalletError::CryptoFailure),
             l => match (integer.parse::<u64>(), fraction.parse::<u64>(), 10u64.pow(8 - l as u32)) {
                 (Ok(i), Ok(f), m) => match i.checked_mul(100_000_000) {
@@ -197,7 +197,6 @@ pub fn scale_to_precision(value: &str) -> Result<u64, WalletError> {
                 _ => Err(WalletError::CryptoFailure),
             }
         },
-        _ => Err(WalletError::CryptoFailure),
     }
 }
 
